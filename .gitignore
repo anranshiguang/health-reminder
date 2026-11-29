@@ -1,0 +1,32 @@
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.venv37/
+venv/
+
+# ---- PyInstaller ----
+build/
+build_1file/
+dist/
+dist_1file/
+*.spec
+
+# ---- 运行时产物（跟着文件夹走，不入库）----
+config.json
+config.json.tmp
+health_reminder.log
+health_reminder.log.1
+.write_test
+
+# ---- 开发期截图 ----
+shot*.png
+/tmp_*
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store

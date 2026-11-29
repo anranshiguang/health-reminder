@@ -1,0 +1,103 @@
+name: build
+
+on:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    name: 逻辑自检
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install pystray Pillow
+
+      - name: 跑自检（30 项）
+        run: python dev/dev_selftest.py
+
+      - name: 语法检查
+        run: python -m compileall -q main.py hr
+
+  build:
+    name: 打包（绿色版 + 安装版）
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install pystray Pillow "pyinstaller>=5,<7"
+
+      - name: 生成图标
+        run: python main.py --make-icon assets/icon.ico
+
+      - name: PyInstaller 打包
+        run: |
+          python -m PyInstaller --noconfirm --clean --windowed --name 健康提醒 `
+            --icon assets/icon.ico `
+            --add-data "assets/icon.ico;assets" `
+            --exclude-module numpy --exclude-module pandas --exclude-module matplotlib `
+            --exclude-module scipy --exclude-module PyQt5 --exclude-module unittest `
+            --exclude-module pydoc main.py
+
+      - name: 整理产物
+        shell: pwsh
+        run: |
+          $ver = python -c "import sys;sys.path.insert(0,'.');from hr import __version__;print(__version__)"
+          "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Copy-Item 使用说明.txt "dist\健康提醒\使用说明.txt"
+          Remove-Item "dist\健康提醒\config.json" -ErrorAction SilentlyContinue
+          Remove-Item "dist\健康提醒\health_reminder.log" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "dist\健康提醒\*" -DestinationPath "dist\HealthReminder-$ver-portable.zip" -Force
+          Write-Host "portable zip: $ver"
+
+      - name: NSIS 安装包
+        shell: pwsh
+        run: |
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
+          & $makensis /V2 installer\installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw "NSIS 编译失败" }
+
+      - name: 上传绿色版
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-zip
+          path: dist/*-portable.zip
+
+      - name: 上传安装版
+        uses: actions/upload-artifact@v4
+        with:
+          name: setup-exe
+          path: dist/*-Setup.exe
+
+      - name: 打 tag 时自动发 Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/*-Setup.exe
+            dist/*-portable.zip
+          generate_release_notes: true
