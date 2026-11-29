@@ -210,6 +210,7 @@ check("切回中文正常", i18n_mod.t("menu.quit") == "退出", i18n_mod.t("men
 check("非法语言回落系统", i18n_mod.set_language("xx") in (True, False))
 
 print("[12] 非生效时段还要等多久")
+i18n_mod.set_language("zh")
 import hr.app as _app
 from hr import config as _cfgmod
 
@@ -219,20 +220,63 @@ class _Shell(object):
     cfg = _cfgmod.sanitize({})
     _in_range = staticmethod(_app.App._in_range)
     _next_active = _app.App._next_active
+    _when_label = _app.App._when_label
 
 
 def _epoch(y, mo, d, h, mi):
     return real_time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))
 
 
+def _na_min(y, mo, d, h, mi):
+    return sh._next_active(_epoch(y, mo, d, h, mi))[0]
+
+
 sh = _Shell()
-check("周一 10:00 在时段内 -> 0", sh._next_active(_epoch(2026, 11, 30, 10, 0)) == 0,
+check("周一 10:00 在时段内 -> 0", _na_min(2026, 11, 30, 10, 0) == 0,
       sh._next_active(_epoch(2026, 11, 30, 10, 0)))
-check("周一 08:30 -> 还有 30 分", sh._next_active(_epoch(2026, 11, 30, 8, 30)) == 30,
+check("周一 08:30 -> 还有 30 分", _na_min(2026, 11, 30, 8, 30) == 30,
       sh._next_active(_epoch(2026, 11, 30, 8, 30)))
-check("周日 16:43 -> 明天 09:00 共 977 分",
-      sh._next_active(_epoch(2026, 11, 29, 16, 43)) == 977,
+check("周日 16:43 -> 明天 09:00 共 977 分", _na_min(2026, 11, 29, 16, 43) == 977,
       sh._next_active(_epoch(2026, 11, 29, 16, 43)))
-check("周五 19:00 -> 周一 09:00 共 3720 分",
-      sh._next_active(_epoch(2026, 12, 4, 19, 0)) == 3720,
+check("周五 19:00 -> 周一 09:00 共 3720 分", _na_min(2026, 12, 4, 19, 0) == 3720,
       sh._next_active(_epoch(2026, 12, 4, 19, 0)))
+check("周日算出的时间点标签 = 明天 09:00",
+      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 29, 16, 43)) == "明天 09:00",
+      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 29, 16, 43)))
+check("周五算出的时间点标签 = 周一 09:00",
+      sh._when_label(_epoch(2026, 12, 7, 9, 0), _epoch(2026, 12, 4, 19, 0)) == "周一 09:00",
+      sh._when_label(_epoch(2026, 12, 7, 9, 0), _epoch(2026, 12, 4, 19, 0)))
+check("当天算出的时间点标签 = 今天 09:00",
+      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 30, 8, 30)) == "今天 09:00",
+      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 30, 8, 30)))
+
+print("[13] 喝水提醒")
+class _WaterShell(object):
+    cfg = _cfgmod.sanitize({})
+    water_counter = 0.0
+    last_fire = 0.0
+    fired = 0
+    _check_water = _app.App._check_water
+
+    def _fire_water(self):
+        self.fired += 1
+
+
+w = _WaterShell()
+check("喝水默认开启且间隔 60 分",
+      _cfgmod.DEFAULTS["water_enabled"] and _cfgmod.DEFAULTS["water_min"] == 60)
+check("给水间隔填 999 会被纠正到 240",
+      _cfgmod.sanitize({"water_min": 999})["water_min"] == 240)
+w.cfg["water_enabled"] = True
+w.cfg["water_min"] = 60
+w.water_counter = 59 * 60 + 59
+w._check_water(START)
+check("59 分 59 秒不弹喝水", w.fired == 0, w.fired)
+w.water_counter = 60 * 60
+w._check_water(START)
+check("满 60 分弹一次喝水", w.fired == 1, w.fired)
+check("弹完计数器归零", w.water_counter == 0.0, w.water_counter)
+w.cfg["water_enabled"] = False
+w.water_counter = 120 * 60
+w._check_water(START)
+check("关掉喝水提醒后不弹", w.fired == 1, w.fired)

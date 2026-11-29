@@ -22,6 +22,8 @@ DEFAULTS = {
     "lunch_end": "13:30",
     "idle_minutes": 5,      # 空闲超过这么久就不累计久坐时间
     "respect_dnd": False,   # 尊重系统「专注助手 / 勿扰」（Win10 1803+ / Win11）
+    "water_enabled": True,  # 喝水提醒（和久坐计时独立）
+    "water_min": 60,        # 每隔多少分钟提醒喝水
     "language": "auto",     # auto=跟随系统 / zh / en
     "first_run_done": False,
 }
@@ -139,6 +141,8 @@ def sanitize(raw):
         cfg["long_min"] = min(360, max(2, cfg["short_min"] * 2))
     cfg["toast_seconds"] = _clamp(cfg["toast_seconds"], 3, 60, DEFAULTS["toast_seconds"])
     cfg["idle_minutes"] = _clamp(cfg["idle_minutes"], 1, 120, DEFAULTS["idle_minutes"])
+    cfg["water_min"] = _clamp(cfg["water_min"], 15, 240, DEFAULTS["water_min"])
+    cfg["water_enabled"] = _as_bool(cfg["water_enabled"], True)
     cfg["sound"] = _as_bool(cfg["sound"], True)
     cfg["lunch_enabled"] = _as_bool(cfg["lunch_enabled"], True)
     cfg["respect_dnd"] = _as_bool(cfg["respect_dnd"], False)

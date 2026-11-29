@@ -28,16 +28,19 @@ SNOOZE_FG = "#7CC6FF"
 SNOOZE_HOVER = "#FFFFFF"
 SKIP_FG = "#7B879A"
 SKIP_HOVER = "#C3CCD8"
+PILL = (30, 48, 74)
+PILL_HOVER = (38, 61, 94)
 ACCENT_SHORT = (52, 211, 153)
 ACCENT_LONG = (251, 191, 36)
+ACCENT_WATER = (56, 189, 248)
 KEY = "#FF00FE"          # 透明色（抠掉圆角外的部分）
 KEY_RGB = (255, 0, 254)
-BASE_W, BASE_H = 396, 90
+BASE_W, BASE_H = 400, 86
 MAX_W = 640
 TARGET_ALPHA = 1.0       # 淡入淡出到完全不透明，避免背景文字透出来
 
 
-def _render_card(w, h, radius, accent):
+def _render_card(w, h, radius, accent, scale=1.0, kind="long"):
     """1:1 直接画硬边，绝不做缩放/抗锯齿。
 
     原因：抠色透明是按「颜色相等」判断的，抗锯齿会在边缘产生
@@ -45,10 +48,57 @@ def _render_card(w, h, radius, accent):
     """
     im = Image.new("RGB", (w, h), KEY_RGB)
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=BORDER)
-    d.rounded_rectangle([1, 1, w - 2, h - 2], radius=max(1, radius - 1), fill=BG)
-    # 左侧竖条：绿=普通提醒，黄=起来活动
-    d.rounded_rectangle([13, 15, 17, h - 15], radius=2, fill=accent)
+    # 喝水提醒用蓝色描边，一眼就能和其他提醒区分开
+    edge = accent if kind == "water" else BORDER
+    inset = 2 if kind == "water" else 1
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=edge)
+    d.rounded_rectangle([inset, inset, w - 1 - inset, h - 1 - inset],
+                        radius=max(1, radius - inset), fill=BG)
+
+    # 左侧圆形徽章。原来是竖条，信息量太低，看着像加载条。
+    r = int(round(15 * scale))
+    cx = int(round(18 * scale)) + r
+    cy = h // 2
+    d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=accent)
+    white = (255, 255, 255)
+    lw = max(1, int(round(1.7 * scale)))
+    s = scale
+
+    if kind == "water":
+        # 水滴：下面一个圆、上面一个尖，小尺寸下比杯子好认
+        dr = int(round(6 * s))
+        dy = cy + int(round(2 * s))
+        d.polygon([(cx, cy - int(round(11 * s))),
+                   (cx - dr, dy - int(round(2 * s))),
+                   (cx + dr, dy - int(round(2 * s)))], fill=white)
+        d.ellipse([cx - dr, dy - dr, cx + dr, dy + dr], fill=white)
+        return im
+
+    # 头
+    hr = max(2, int(round(3.2 * s)))
+    hy = cy - int(round(10 * s))
+    d.ellipse([cx - hr, hy, cx + hr, hy + hr * 2], fill=white)
+    # 躯干
+    d.line([cx, cy - int(round(4 * s)), cx, cy + int(round(2 * s))],
+           fill=white, width=lw)
+    # 两条腿
+    d.line([cx, cy + int(round(2 * s)), cx - int(round(4 * s)), cy + int(round(10 * s))],
+           fill=white, width=lw)
+    d.line([cx, cy + int(round(2 * s)), cx + int(round(4 * s)), cy + int(round(10 * s))],
+           fill=white, width=lw)
+    # 两条手臂向下张开，和腿一起构成「人」字，比一根横线好认
+    d.line([cx, cy - int(round(3 * s)), cx - int(round(6 * s)), cy + int(round(3 * s))],
+           fill=white, width=lw)
+    d.line([cx, cy - int(round(3 * s)), cx + int(round(6 * s)), cy + int(round(3 * s))],
+           fill=white, width=lw)
+    return im
+
+
+def _pill_image(w, h, color):
+    """按钮的胶囊底。角上填卡片底色，不能填透明色，否则会被抠出四个洞。"""
+    im = Image.new("RGB", (w, h), BG)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=h // 2, fill=color)
     return im
 
 
@@ -116,41 +166,61 @@ class Toast(object):
                                 highlightthickness=0, bd=0)
         self.canvas.pack()
 
-        accent = ACCENT_LONG if kind == "long" else ACCENT_SHORT
-        self._bg = ImageTk.PhotoImage(_render_card(self.w, self.h, self.radius, accent))
+        accent = (ACCENT_WATER if kind == "water" else
+                  ACCENT_LONG if kind == "long" else ACCENT_SHORT)
+        self._bg = ImageTk.PhotoImage(
+            _render_card(self.w, self.h, self.radius, accent, self.scale, kind))
         self.canvas.create_image(0, 0, anchor="nw", image=self._bg)
 
         # 字体用负值 = 像素，跟着 DPI 一起放大
-        pad = int(26 * self.scale)
-        self.canvas.create_text(pad, int(14 * self.scale), anchor="nw", text=title,
+        pad = int(62 * self.scale)          # 让开左侧的圆形徽章
+        self.canvas.create_text(pad, int(15 * self.scale), anchor="nw", text=title,
                                 fill=TITLE_FG, font=f_title)
-        self.canvas.create_text(pad, int(40 * self.scale), anchor="nw", text=sub,
+        self.canvas.create_text(pad, int(41 * self.scale), anchor="nw", text=sub,
                                 fill=SUB_FG, font=f_sub)
 
-        # 进度条（贴着卡片内边）
-        self.bar_y = self.h - int(4 * self.scale)
+        # 进度条（贴着卡片内边，留一点呼吸，别贴成一条下边框）
+        self.bar_y = self.h - int(7 * self.scale)
         self.bar_x0 = int(24 * self.scale)
         self.bar_x1 = self.w - int(24 * self.scale)
+        self.bar_h = int(3 * self.scale)
         self.bar = self.canvas.create_rectangle(
-            self.bar_x0, self.bar_y, self.bar_x1, self.bar_y + int(2 * self.scale),
-            fill=("#34D399" if kind != "long" else "#FBBF24"), outline="")
+            self.bar_x0, self.bar_y, self.bar_x1, self.bar_y + self.bar_h,
+            fill=("#38BDF8" if kind == "water" else
+                  "#FBBF24" if kind == "long" else "#34D399"), outline="")
 
-        # 按钮（右侧竖排居中，canvas 文字比控件更轻，也不用管焦点）
-        by = int(self.h * 0.55)
-        skip = self.canvas.create_text(self.w - int(16 * self.scale), by, anchor="e",
+        # 按钮：稍后做成胶囊，跳过是纯文字，两条路径不抢戏
+        by = self.h // 2
+        skip = self.canvas.create_text(self.w - int(18 * self.scale), by, anchor="e",
                                        text=skip_txt, fill=SKIP_FG, font=f_sub)
         bbox = self.canvas.bbox(skip)
-        snooze_x = (bbox[0] if bbox else self.w - 40) - int(16 * self.scale)
+        snooze_x = (bbox[0] if bbox else self.w - 40) - int(18 * self.scale)
         snooze = self.canvas.create_text(snooze_x, by, anchor="e", text=snooze_txt,
                                          fill=SNOOZE_FG, font=f_sub)
 
-        for tag, normal, hot in ((skip, SKIP_FG, SKIP_HOVER), (snooze, SNOOZE_FG, SNOOZE_HOVER)):
-            self.canvas.tag_bind(tag, "<Enter>", lambda e, t=tag, n=normal, h=hot:
+        nb = self.canvas.bbox(snooze) or (0, 0, 0, 0)
+        cap_h = int(26 * self.scale)
+        cap_w = (nb[2] - nb[0]) + int(24 * self.scale)
+        self._cap = ImageTk.PhotoImage(_pill_image(cap_w, cap_h, PILL))
+        self._cap_hot = ImageTk.PhotoImage(_pill_image(cap_w, cap_h, PILL_HOVER))
+        self._cap_id = self.canvas.create_image(
+            nb[0] - int(12 * self.scale), by - cap_h // 2,
+            anchor="nw", image=self._cap)
+        self.canvas.tag_raise(snooze, self._cap_id)
+
+        for tag, normal, hot in ((skip, SKIP_FG, SKIP_HOVER),
+                                 (snooze, SNOOZE_FG, SNOOZE_HOVER)):
+            self.canvas.tag_bind(tag, "<Enter>", lambda e, t=tag, h=hot:
                                  self.canvas.itemconfigure(t, fill=h))
             self.canvas.tag_bind(tag, "<Leave>", lambda e, t=tag, n=normal:
                                  self.canvas.itemconfigure(t, fill=n))
+        self.canvas.tag_bind(snooze, "<Enter>", lambda e: self.canvas.itemconfigure(
+            self._cap_id, image=self._cap_hot))
+        self.canvas.tag_bind(snooze, "<Leave>", lambda e: self.canvas.itemconfigure(
+            self._cap_id, image=self._cap))
         self.canvas.tag_bind(skip, "<Button-1>", lambda e: self.destroy())
         self.canvas.tag_bind(snooze, "<Button-1>", lambda e: self._snooze())
+        self.canvas.tag_bind(self._cap_id, "<Button-1>", lambda e: self._snooze())
 
         self.canvas.bind("<Enter>", lambda e: setattr(self, "hover", True))
         self.canvas.bind("<Leave>", lambda e: setattr(self, "hover", False))
@@ -184,10 +254,11 @@ class Toast(object):
             ft = tkfont.Font(root=self.root, family=fam, size=-t_px, weight="bold")
             fs = tkfont.Font(root=self.root, family=fam, size=-s_px)
             text_w = max(ft.measure(title), fs.measure(sub))
-            btn_w = fs.measure(snooze_txt) + int(16 * s) + fs.measure(skip_txt)
+            btn_w = (fs.measure(snooze_txt) + int(24 * s) + int(14 * s)
+                     + fs.measure(skip_txt))
         except Exception:
             text_w, btn_w = int(240 * s), int(150 * s)
-        need = int(26 * s) + text_w + int(26 * s) + btn_w + int(16 * s)
+        need = int(62 * s) + text_w + int(20 * s) + btn_w + int(18 * s)
         return int(max(BASE_W * s, min(need, MAX_W * s)))
 
     def _snooze(self):
@@ -235,7 +306,7 @@ class Toast(object):
         x1 = self.bar_x0 + (self.bar_x1 - self.bar_x0) * frac
         try:
             self.canvas.coords(self.bar, self.bar_x0, self.bar_y, x1,
-                               self.bar_y + int(2 * self.scale))
+                               self.bar_y + self.bar_h)
         except tk.TclError:
             return
         if self.remain <= 0:

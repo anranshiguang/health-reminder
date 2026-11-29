@@ -30,3 +30,4 @@ shot*.png
 Thumbs.db
 desktop.ini
 .DS_Store
+dev/dev_click_shot.py

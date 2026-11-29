@@ -6,6 +6,7 @@
 
 界面文字一律走 i18n，方便中英文切换。
 """
+import datetime
 import os
 import queue
 import random
@@ -17,7 +18,7 @@ import winsound
 import pystray
 import tkinter as tk
 
-from . import config, i18n, log, settings_ui, winapi
+from . import config, i18n, log, menu, settings_ui, tray, winapi
 from .icon import GREEN, GRAY, make_image
 from .toast import ToastManager
 
@@ -45,6 +46,7 @@ class App(object):
 
         self.counter = 0.0      # 累计久坐秒数
         self.k = 0              # 已跨过的短间隔格子数
+        self.water_counter = 0.0  # 距上次喝水提醒的秒数（和久坐独立）
         self.paused = False
         self.focus_until = 0.0
         self.snooze_at = 0.0
@@ -61,6 +63,8 @@ class App(object):
         self._last_dnd_check = 0.0
         self._settings = None
         self._about = None
+        self._tray_menu = None
+        self._menu_closed_at = 0.0
 
         delay = STARTUP_DELAY if "--startup" in self.argv else 0
         self.armed_at = time.time() + delay
@@ -92,9 +96,64 @@ class App(object):
         os._exit(0)   # 双保险：确保退出后不残留进程
 
     def _start_tray(self):
-        self.icon = pystray.Icon("HealthReminder", self._icon_green,
-                                 self._tooltip(), menu=self._menu())
+        # menu 传 None：右键由 tray.TrayIcon 拦下来交给我们自己画，
+        # 传了原生菜单的话它会自己去弹 TrackPopupMenuEx。
+        self.icon = tray.make_icon("HealthReminder", self._icon_green,
+                                   self._tooltip(), None, self._on_tray_click)
         threading.Thread(target=self.icon.run, daemon=True).start()
+
+    def _on_tray_click(self):
+        """托盘线程里回调：只许塞队列，不能碰界面。"""
+        self.cmds.put(self.open_menu)
+
+    def open_menu(self):
+        """弹出（或收起）托盘菜单。必须在主线程跑。"""
+        if self._tray_menu is not None:
+            self._close_menu()
+            return
+        # 鼠标点托盘时，菜单会先因失焦而关掉，紧接着才收到这次点击；
+        # 不加这道判断就会「刚关掉又弹出来」。
+        if time.time() - self._menu_closed_at < 0.25:
+            return
+        try:
+            self._tray_menu = menu.TrayMenu(self.root, self._menu_items())
+            self._tray_menu.win.bind("<Destroy>",
+                                     lambda e: self._clear_menu(), add="+")
+        except Exception as e:
+            log.write("菜单打开失败 %r\n%s" % (e, _tb()))
+            self._tray_menu = None
+
+    def _close_menu(self):
+        m = self._tray_menu
+        self._tray_menu = None
+        if m is not None:
+            try:
+                m.close()
+            except Exception:
+                pass
+
+    def _clear_menu(self):
+        self._tray_menu = None
+        self._menu_closed_at = time.time()
+
+    def _menu_items(self):
+        """自绘菜单的内容。5 元组：(类型, 文字, 回调, 是否勾选, 是否可点)。"""
+        return [
+            ("status", self._tooltip()),
+            ("sep",),
+            ("item", i18n.t("menu.test"), self.test_reminder, False, True),
+            ("item", i18n.t("menu.resume") if self.paused else i18n.t("menu.pause"),
+             self.toggle_pause, False, True),
+            ("item", self._focus_label(), self.toggle_focus, False, True),
+            ("sep",),
+            ("item", i18n.t("menu.autostart"), self.toggle_autostart,
+             winapi.autostart_enabled(), True),
+            ("item", i18n.t("menu.settings"), self.open_settings, False, True),
+            ("item", i18n.t("menu.config_folder"), self.reveal_config, False, True),
+            ("sep",),
+            ("item", i18n.t("menu.about"), self.open_about, False, True),
+            ("item", i18n.t("menu.quit"), self.quit_app, False, True),
+        ]
 
     def _menu(self):
         M = pystray.MenuItem
@@ -160,7 +219,9 @@ class App(object):
 
         if now >= self.armed_at and self.counting:
             self.counter += dt
+            self.water_counter += dt
             self._check_due(now)
+            self._check_water(now)
 
         if self.pending_long and not self._suppressed():
             if now - self.last_fire >= MIN_GAP:
@@ -253,6 +314,26 @@ class App(object):
     def _reset_cycle(self):
         self.counter = 0.0
         self.k = 0
+
+    def _check_water(self, now):
+        """喝水单独计时，不走久坐的 k 网格 —— 免得长提醒一重置就永远弹不出来。"""
+        if not self.cfg.get("water_enabled", True):
+            return
+        sec = max(60, int(self.cfg.get("water_min", 60)) * 60)
+        if self.water_counter < sec:
+            return
+        if now - self.last_fire < MIN_GAP:   # 别和刚弹过的久坐提醒撞一起
+            return
+        self.water_counter = 0.0
+        self._fire_water()
+
+    def _fire_water(self):
+        self.last_fire = time.time()
+        self._beep()
+        self._beep()          # 两声短音，比普通提醒稍微醒目一点
+        extra = min(60, self.cfg["toast_seconds"] + 2)
+        self.toast.show(i18n.t("app.water_title"), i18n.t("app.water_sub"),
+                        "water", extra, None)
 
     def _check_due(self, now):
         short_sec = max(60, self.cfg["short_min"] * 60)
@@ -377,6 +458,7 @@ class App(object):
         self.cfg = cfg
         lang_changed = i18n.set_language(cfg.get("language", "auto"))
         self._reset_cycle()
+        self.water_counter = 0.0      # 改了间隔就从现在重新算
         self._last_tick = time.time()
         self._refresh_tray()
         if lang_changed:
@@ -404,6 +486,7 @@ class App(object):
         self._about = None
 
     def quit_app(self):
+        self._close_menu()
         try:
             self.toast.close()
         except Exception:
@@ -426,7 +509,11 @@ class App(object):
         return max(0.0, (self.k + 1) * short_sec - self.counter)
 
     def _next_active(self, now):
-        """还要等多久才进入生效时段，返回分钟数（0 表示现在就在时段内）。"""
+        """返回 (还要等多少分钟, 下次生效的时间戳)，0 表示现在就在时段内。
+
+        星期只用 workdays 判断，不考虑法定节假日 —— 所以周日看到的
+        「还有十几个小时」是对的：下一次确实是周一早上。
+        """
         lt = time.localtime(now)
         cfg = self.cfg
         s = config.to_minutes(cfg["active_start"])
@@ -438,21 +525,37 @@ class App(object):
                 continue
             if add == 0:
                 if self._in_range(cur, s, e):
-                    return 0
+                    return 0, now
                 if s > cur:
-                    return s - cur
+                    mins = s - cur
+                    return mins, now + mins * 60
                 continue
-            return (1440 - cur) + (add - 1) * 1440 + s
-        return 0
+            mins = (1440 - cur) + (add - 1) * 1440 + s
+            return mins, now + mins * 60
+        return 0, now
+
+    def _when_label(self, ts, now=None):
+        """把时间戳说成人话：今天 09:00 / 明天 09:00 / 周一 09:00。"""
+        target = time.localtime(ts)
+        today = time.localtime(now if now is not None else time.time())
+        days = (datetime.date(target.tm_year, target.tm_mon, target.tm_mday) -
+                datetime.date(today.tm_year, today.tm_mon, today.tm_mday)).days
+        hhmm = "%02d:%02d" % (target.tm_hour, target.tm_min)
+        if days <= 0:
+            return i18n.t("tip.today_at", hhmm)
+        if days == 1:
+            return i18n.t("tip.tomorrow_at", hhmm)
+        return i18n.t("tip.weekday_at", i18n.t("day.%d" % (target.tm_wday + 1)), hhmm)
 
     def _idle_hint(self):
         """不计时的时候，尽量说「还有多久」，而不是只报状态。"""
         if self.reason == "reason.offhours":
-            mins = self._next_active(time.time())
+            mins, ts = self._next_active(time.time())
             if mins > 0:
+                when = self._when_label(ts)
                 if mins >= 60:
-                    return i18n.t("tip.until_active", mins // 60, mins % 60)
-                return i18n.t("tip.until_active_min", mins)
+                    return i18n.t("tip.until_active", mins // 60, when)
+                return i18n.t("tip.until_active_min", mins, when)
             return i18n.t("reason.offhours")
         if self.reason == "reason.lunch":
             return i18n.t("tip.lunch_until", self.cfg["lunch_end"])
