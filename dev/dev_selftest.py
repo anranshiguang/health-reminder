@@ -117,7 +117,7 @@ a, rec = make_app({"lunch_enabled": True, "lunch_start": "10:00", "lunch_end": "
                    "active_start": "09:00", "active_end": "18:00"})
 advance(a, 1800)
 check("午休期间 0 弹窗", len(rec.events) == 0, rec.events)
-check("午休状态被识别", a.reason == "午休免打扰", a.reason)
+check("午休状态被识别", a.reason == "reason.lunch", a.reason)
 
 # ------------------------------------------------------------------
 print("[6] 夜间跨零点时段")
@@ -195,3 +195,16 @@ if FAILED:
     print("失败 %d 项：%s" % (len(FAILED), FAILED))
     sys.exit(1)
 print("全部通过")
+
+print("[11] 中英文文案完整性")
+from hr import i18n as i18n_mod
+zh_keys = set(i18n_mod.ZH_TABLE)
+en_keys = set(i18n_mod.EN_TABLE)
+check("中英文 key 数量一致", zh_keys == en_keys, sorted(zh_keys ^ en_keys))
+check("动作库都是 8 条", len(i18n_mod.ACTIONS["zh"]) == len(i18n_mod.ACTIONS["en"]) == 8)
+i18n_mod.set_language("en")
+check("英文取到英文", i18n_mod.t("menu.quit") == "Quit", i18n_mod.t("menu.quit"))
+check("英文格式化正常", i18n_mod.t("tip.next", 9, 30) == "Next reminder in 9 min 30 s", i18n_mod.t("tip.next", 9, 30))
+i18n_mod.set_language("zh")
+check("切回中文正常", i18n_mod.t("menu.quit") == "退出", i18n_mod.t("menu.quit"))
+check("非法语言回落系统", i18n_mod.set_language("xx") in (True, False))

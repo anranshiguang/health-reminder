@@ -9,12 +9,16 @@
 高 DPI 说明：Windows 缩放 125%/150% 时，卡片尺寸按显示器 DPI 放大，
 文字必须用「像素」为单位（Tk 字体传负值）才能同步放大，
 否则字会显得又小又稀。
+
+宽度说明：中文和英文长度差很多，卡片宽度按实际文字量算出来，
+不写死，换语言也不会挤在一起。
 """
 import tkinter as tk
+from tkinter import font as tkfont
 
 from PIL import Image, ImageDraw, ImageTk
 
-from . import winapi
+from . import i18n, winapi
 
 BG = (28, 33, 41)
 BORDER = (52, 62, 76)
@@ -29,8 +33,8 @@ ACCENT_LONG = (251, 191, 36)
 KEY = "#FF00FE"          # 透明色（抠掉圆角外的部分）
 KEY_RGB = (255, 0, 254)
 BASE_W, BASE_H = 396, 90
+MAX_W = 640
 TARGET_ALPHA = 1.0       # 淡入淡出到完全不透明，避免背景文字透出来
-FONT_FAMILY = "Microsoft YaHei UI"
 
 
 def _render_card(w, h, radius, accent):
@@ -80,7 +84,16 @@ class Toast(object):
         self._after = []
         self._ticks = 0
         self.scale = max(1.0, winapi.dpi_scale())
-        self.w = int(BASE_W * self.scale)
+
+        fam = i18n.font()
+        t_px = max(11, int(round(16 * self.scale)))
+        s_px = max(9, int(round(12 * self.scale)))
+        f_title = (fam, -t_px, "bold")
+        f_sub = (fam, -s_px)
+        skip_txt = i18n.t("toast.skip")
+        snooze_txt = i18n.t("toast.snooze")
+
+        self.w = self._fit_width(fam, t_px, s_px, title, sub, snooze_txt, skip_txt)
         self.h = int(BASE_H * self.scale)
         self.radius = int(14 * self.scale)
 
@@ -108,8 +121,6 @@ class Toast(object):
         self.canvas.create_image(0, 0, anchor="nw", image=self._bg)
 
         # 字体用负值 = 像素，跟着 DPI 一起放大
-        f_title = (FONT_FAMILY, -max(11, int(round(16 * self.scale))), "bold")
-        f_sub = (FONT_FAMILY, -max(9, int(round(12 * self.scale))))
         pad = int(26 * self.scale)
         self.canvas.create_text(pad, int(14 * self.scale), anchor="nw", text=title,
                                 fill=TITLE_FG, font=f_title)
@@ -127,17 +138,17 @@ class Toast(object):
         # 按钮（右侧竖排居中，canvas 文字比控件更轻，也不用管焦点）
         by = int(self.h * 0.55)
         skip = self.canvas.create_text(self.w - int(16 * self.scale), by, anchor="e",
-                                       text="跳过", fill=SKIP_FG, font=f_sub)
+                                       text=skip_txt, fill=SKIP_FG, font=f_sub)
         bbox = self.canvas.bbox(skip)
         snooze_x = (bbox[0] if bbox else self.w - 40) - int(16 * self.scale)
-        snooze = self.canvas.create_text(snooze_x, by, anchor="e", text="稍后 5 分钟",
+        snooze = self.canvas.create_text(snooze_x, by, anchor="e", text=snooze_txt,
                                          fill=SNOOZE_FG, font=f_sub)
 
-        for tag in (skip, snooze):
-            self.canvas.tag_bind(tag, "<Enter>",
-                                 lambda e, t=tag: self._btn_hover(t, True))
-            self.canvas.tag_bind(tag, "<Leave>",
-                                 lambda e, t=tag: self._btn_hover(t, False))
+        for tag, normal, hot in ((skip, SKIP_FG, SKIP_HOVER), (snooze, SNOOZE_FG, SNOOZE_HOVER)):
+            self.canvas.tag_bind(tag, "<Enter>", lambda e, t=tag, n=normal, h=hot:
+                                 self.canvas.itemconfigure(t, fill=h))
+            self.canvas.tag_bind(tag, "<Leave>", lambda e, t=tag, n=normal:
+                                 self.canvas.itemconfigure(t, fill=n))
         self.canvas.tag_bind(skip, "<Button-1>", lambda e: self.destroy())
         self.canvas.tag_bind(snooze, "<Button-1>", lambda e: self._snooze())
 
@@ -166,13 +177,18 @@ class Toast(object):
         self._tick()
 
     # ---------- 内部 ----------
-    def _btn_hover(self, item, on):
-        c = self.canvas
-        txt = c.itemcget(item, "text")
-        if "稍后" in txt:
-            c.itemconfigure(item, fill=SNOOZE_HOVER if on else SNOOZE_FG)
-        else:
-            c.itemconfigure(item, fill=SKIP_HOVER if on else SKIP_FG)
+    def _fit_width(self, fam, t_px, s_px, title, sub, snooze_txt, skip_txt):
+        """按真实文字宽度算卡片宽度：中文窄、英文长，写死就会挤或留白太多。"""
+        s = self.scale
+        try:
+            ft = tkfont.Font(root=self.root, family=fam, size=-t_px, weight="bold")
+            fs = tkfont.Font(root=self.root, family=fam, size=-s_px)
+            text_w = max(ft.measure(title), fs.measure(sub))
+            btn_w = fs.measure(snooze_txt) + int(16 * s) + fs.measure(skip_txt)
+        except Exception:
+            text_w, btn_w = int(240 * s), int(150 * s)
+        need = int(26 * s) + text_w + int(26 * s) + btn_w + int(16 * s)
+        return int(max(BASE_W * s, min(need, MAX_W * s)))
 
     def _snooze(self):
         cb = self.on_snooze

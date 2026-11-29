@@ -20,7 +20,7 @@ SetCompressor /SOLID lzma
 !define APP_ID          "HealthReminder"
 !define APP_PUBLISHER   "anranshiguang"
 !define APP_URL         "https://github.com/anranshiguang/health-reminder"
-!define VERSION         "1.1.0"
+!define VERSION         "1.2.0"
 !define SRC_DIR         "..\build\dist\健康提醒"
 !define OUT_FILE        "..\dist\HealthReminder-${VERSION}-Setup.exe"
 !define REG_UNINSTALL   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"

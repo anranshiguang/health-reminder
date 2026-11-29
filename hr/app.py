@@ -3,6 +3,8 @@
 
 计时只用一个累加器 counter（单位秒），到 10/20/30 分钟自然触发，
 不存在「两个计时器各走各的、最后连弹两次」的问题。
+
+界面文字一律走 i18n，方便中英文切换。
 """
 import os
 import queue
@@ -15,16 +17,9 @@ import winsound
 import pystray
 import tkinter as tk
 
-from . import config, log, settings_ui, winapi
+from . import config, i18n, log, settings_ui, winapi
 from .icon import GREEN, GRAY, make_image
 from .toast import ToastManager
-
-SHORT_TITLE = "动一下～"
-SHORT_SUB = "换换姿势 · 喝口水 · 看看远处"
-SNOOZE_SUB = "5 分钟到了，真的起来动一下吧"
-LONG_TITLE = "该起来运动一下了"
-LONG_ACTIONS = ["肩颈拉伸 30 秒", "站起来接杯水", "靠墙站 1 分钟", "手腕放松转一转",
-                "远眺窗外 20 秒", "起来走两步", "扩胸伸展 10 次", "转转腰放松一下"]
 
 FOCUS_MINUTES = 60
 STARTUP_DELAY = 30      # 开机自启时延迟开始计时，避免和开机项抢资源
@@ -40,9 +35,10 @@ class App(object):
     def __init__(self, argv=None):
         self.argv = argv if argv is not None else sys.argv[1:]
         self.cfg = config.load()
+        i18n.set_language(self.cfg.get("language", "auto"))
         self.root = tk.Tk()
         self.root.withdraw()
-        self.root.title("健康提醒")
+        self.root.title(i18n.t("about.name"))
         self._apply_tk_scaling()
         self.cmds = queue.Queue()
         self.toast = ToastManager(self.root, lambda: self.cfg)
@@ -54,7 +50,7 @@ class App(object):
         self.snooze_at = 0.0
         self.pending_long = False
         self.last_fire = 0.0
-        self.reason = "正常计时"
+        self.reason = "reason.normal"
         self.counting = True
         self._last_tick = time.time()
         self._last_title = 0.0
@@ -86,9 +82,9 @@ class App(object):
         self.root.after(120, self._pump)
         self.root.after(700, self._tick)
         if self.armed_at > time.time():
-            self._info("已随开机启动", "30 秒后开始计时")
+            self._info("info.startup_title", "info.startup_sub")
         elif not self.cfg.get("first_run_done"):
-            self._info("已经开始计时啦", "图标在右下角托盘，右键有菜单")
+            self._info("info.firstrun_title", "info.firstrun_sub")
             self.cfg["first_run_done"] = True
             config.save(self.cfg)
         self.root.mainloop()
@@ -102,19 +98,21 @@ class App(object):
     def _menu(self):
         M = pystray.MenuItem
         S = pystray.Menu.SEPARATOR
+        # 菜单文字都用 lambda 取，切换语言后调 update_menu() 就能整体刷新
         return pystray.Menu(
-            M("立即测试提醒", self._act(self.test_reminder), default=True),
+            M(lambda i: i18n.t("menu.test"), self._act(self.test_reminder), default=True),
             S,
-            M(lambda i: "恢复提醒" if self.paused else "暂停提醒", self._act(self.toggle_pause)),
+            M(lambda i: i18n.t("menu.resume") if self.paused else i18n.t("menu.pause"),
+              self._act(self.toggle_pause)),
             M(lambda i: self._focus_label(), self._act(self.toggle_focus)),
             S,
-            M("开机自启", self._act(self.toggle_autostart),
+            M(lambda i: i18n.t("menu.autostart"), self._act(self.toggle_autostart),
               checked=lambda i: winapi.autostart_enabled()),
-            M("设置…", self._act(self.open_settings)),
-            M("打开配置文件位置", self._act(self.reveal_config)),
+            M(lambda i: i18n.t("menu.settings"), self._act(self.open_settings)),
+            M(lambda i: i18n.t("menu.config_folder"), self._act(self.reveal_config)),
             S,
-            M("关于", self._act(self.open_about)),
-            M("退出", self._act(self.quit_app)),
+            M(lambda i: i18n.t("menu.about"), self._act(self.open_about)),
+            M(lambda i: i18n.t("menu.quit"), self._act(self.quit_app)),
         )
 
     def _act(self, fn):
@@ -167,19 +165,20 @@ class App(object):
 
         if self.snooze_at and now >= self.snooze_at and not self._suppressed():
             self.snooze_at = 0.0
-            self._info(SHORT_TITLE, SNOOZE_SUB)
+            self.toast.show(i18n.t("app.short_title"), i18n.t("app.snooze_sub"),
+                            "short", 4, None)
             self._beep()
             self._reset_cycle()
 
         self._refresh_title(now)
 
     def _judge(self, now):
-        """返回 (是否累计久坐时间, 原因文案)。"""
+        """返回 (是否累计久坐时间, 原因 key)。"""
         cfg = self.cfg
         if self.paused:
-            return False, "已暂停"
+            return False, "reason.paused"
         if now < self.armed_at:
-            return False, "刚启动，稍后开始"
+            return False, "reason.starting"
 
         # 锁屏检测比较贵，降频到几秒一次
         if now - self._last_lock_check >= LOCK_CHECK:
@@ -190,24 +189,24 @@ class App(object):
                 self._locked = False
         if self._locked:
             self._reset_cycle()
-            return False, "锁屏中"
+            return False, "reason.locked"
 
         lt = time.localtime(now)
         if not self._in_work_time(lt):
             self._reset_cycle()
-            return False, "非生效时段"
+            return False, "reason.offhours"
 
         if cfg["lunch_enabled"] and self._in_range(
                 lt.tm_hour * 60 + lt.tm_min,
                 config.to_minutes(cfg["lunch_start"]),
                 config.to_minutes(cfg["lunch_end"])):
             self._reset_cycle()
-            return False, "午休免打扰"
+            return False, "reason.lunch"
 
         try:
             if winapi.idle_seconds() >= cfg["idle_minutes"] * 60:
                 self._reset_cycle()
-                return False, "离开座位"
+                return False, "reason.away"
         except Exception:
             pass
 
@@ -219,11 +218,11 @@ class App(object):
                 except Exception:
                     self._dnd = False
             if self._dnd:
-                return False, "系统勿扰中"
+                return False, "reason.dnd"
 
         if self.focus_until > now:
-            return True, "专注中"
-        return True, "正常计时"
+            return True, "reason.focus"
+        return True, "reason.normal"
 
     def _in_work_time(self, lt):
         cfg = self.cfg
@@ -284,17 +283,19 @@ class App(object):
     def _fire_short(self):
         self.last_fire = time.time()
         self._beep()
-        self.toast.show(SHORT_TITLE, SHORT_SUB, "short",
+        self.toast.show(i18n.t("app.short_title"), i18n.t("app.short_sub"), "short",
                         self.cfg["toast_seconds"], self._on_snooze)
 
     def _fire_long(self):
         self.last_fire = time.time()
         self._beep()
-        self.toast.show(LONG_TITLE, "%s · 起来活动 1 分钟" % random.choice(LONG_ACTIONS),
+        self.toast.show(i18n.t("app.long_title"),
+                        i18n.t("app.long_sub", random.choice(i18n.actions())),
                         "long", self.cfg["toast_seconds"], self._on_snooze)
 
-    def _info(self, title, sub):
-        self.toast.show(title, sub, "short", 4, None)
+    def _info(self, title_key, sub_key):
+        """用同一个弹窗给一条短提示（4 秒，不带按钮）。"""
+        self.toast.show(i18n.t(title_key), i18n.t(sub_key), "short", 4, None)
 
     def _on_snooze(self):
         self.snooze_at = time.time() + SNOOZE_MINUTES * 60
@@ -317,31 +318,34 @@ class App(object):
         self.paused = not self.paused
         if not self.paused:
             self._last_tick = time.time()
-        self._info("已暂停提醒" if self.paused else "已恢复提醒",
-                   "托盘右键可以随时恢复" if self.paused else "继续帮你盯着坐姿")
+        if self.paused:
+            self._info("info.paused_title", "info.paused_sub")
+        else:
+            self._info("info.resumed_title", "info.resumed_sub")
         self._refresh_tray()
 
     def toggle_focus(self):
         if self.focus_until > time.time():
             self.focus_until = 0.0
-            self._info("专注结束", "恢复正常提醒")
+            self._info("info.focus_end_title", "info.focus_end_sub")
             # 刚才攒下的久坐时间要补一次提醒，别让「专注结束后提醒一次」落空
             if self.counter >= max(60, self.cfg["short_min"] * 60):
                 self._fire_short()
                 self._reset_cycle()
         else:
             self.focus_until = time.time() + FOCUS_MINUTES * 60
-            self._info("专注 1 小时", "这 1 小时不打扰你，结束后提醒一次")
+            self._info("info.focus_start_title", "info.focus_start_sub")
         self._refresh_tray()
 
     def toggle_autostart(self):
         on = not winapi.autostart_enabled()
         ok = winapi.set_autostart(on)
         if not ok:
-            self._info("设置失败", "写注册表被拒绝了")
+            self._info("info.autostart_fail_title", "info.autostart_fail_sub")
+        elif on:
+            self._info("info.autostart_on_title", "info.autostart_on_sub")
         else:
-            self._info("开机自启已开启" if on else "开机自启已关闭",
-                       "下次开机生效（延迟 30 秒启动）" if on else "重启后不再自动运行")
+            self._info("info.autostart_off_title", "info.autostart_off_sub")
         self._refresh_tray()
 
     def open_settings(self):
@@ -361,14 +365,17 @@ class App(object):
         self._settings = None
 
     def _apply_cfg(self, cfg):
-        self.cfg = cfg
         if not config.save(cfg):
             log.write("配置保存失败：%s" % config.config_path())
-            self._info("配置没保存上", "文件夹可能是只读的")
+            self._info("info.save_fail_title", "info.save_fail_sub")
             return
+        self.cfg = cfg
+        lang_changed = i18n.set_language(cfg.get("language", "auto"))
         self._reset_cycle()
         self._last_tick = time.time()
         self._refresh_tray()
+        if lang_changed:
+            self._info("info.lang_title", "info.lang_sub")
 
     def reveal_config(self):
         p = config.config_path()
@@ -406,8 +413,8 @@ class App(object):
     def _focus_label(self):
         left = self.focus_until - time.time()
         if left > 0:
-            return "结束专注（剩 %d 分）" % max(1, int(left // 60) + 1)
-        return "专注 1 小时（不打扰）"
+            return i18n.t("menu.focus_left", max(1, int(left // 60) + 1))
+        return i18n.t("menu.focus")
 
     def _next_remain(self):
         short_sec = max(60, self.cfg["short_min"] * 60)
@@ -415,25 +422,27 @@ class App(object):
 
     def _tooltip(self):
         if self.paused:
-            return "健康提醒 · 已暂停"
+            return i18n.t("tip.paused")
         if self.focus_until > time.time():
-            return "健康提醒 · 专注中，剩 %d 分" % max(1, int((self.focus_until - time.time()) // 60) + 1)
+            return i18n.t("tip.focus",
+                          max(1, int((self.focus_until - time.time()) // 60) + 1))
         if time.time() < self.armed_at:
-            return "健康提醒 · 稍后开始计时"
+            return i18n.t("tip.soon")
         if not self.counting:
-            return "健康提醒 · %s" % self.reason
+            return i18n.t("tip.reason", i18n.t(self.reason))
         r = int(self._next_remain())
-        return "距下次提醒 %d 分 %d 秒" % (r // 60, r % 60)
+        return i18n.t("tip.next", r // 60, r % 60)
 
     def status_text(self):
         if self.paused:
-            return "状态：已暂停提醒（托盘菜单里可以恢复）"
+            return i18n.t("status.paused")
         if self.focus_until > time.time():
-            return "状态：专注中，剩 %d 分" % max(1, int((self.focus_until - time.time()) // 60) + 1)
+            return i18n.t("status.focus",
+                          max(1, int((self.focus_until - time.time()) // 60) + 1))
         if not self.counting:
-            return "状态：%s，暂不计时" % self.reason
+            return i18n.t("status.idle", i18n.t(self.reason))
         r = int(self._next_remain())
-        return "状态：%s · 距下次提醒 %d 分 %d 秒" % (self.reason, r // 60, r % 60)
+        return i18n.t("status.normal", i18n.t(self.reason), r // 60, r % 60)
 
     def _refresh_title(self, now):
         if now - self._last_title < TITLE_REFRESH:

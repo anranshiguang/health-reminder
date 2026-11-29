@@ -30,6 +30,7 @@ if exist build rmdir /s /q build
 "%PY%" -m PyInstaller --noconfirm --clean --windowed --name 健康提醒 ^
   --icon assets\icon.ico ^
   --add-data "assets\icon.ico;assets" ^
+  --add-data "assets\icon_mask.png;assets" ^
   --distpath build\dist --workpath build\work ^
   --exclude-module numpy --exclude-module pandas --exclude-module matplotlib ^
   --exclude-module scipy --exclude-module PyQt5 --exclude-module unittest ^
@@ -38,6 +39,7 @@ if exist build rmdir /s /q build
 if errorlevel 1 goto fail
 
 copy /y "使用说明.txt" "build\dist\健康提醒\使用说明.txt" >nul
+copy /y "README-EN.txt" "build\dist\健康提醒\README-EN.txt" >nul
 if exist "build\dist\健康提醒\config.json" del /q "build\dist\健康提醒\config.json"
 if exist "build\dist\健康提醒\health_reminder.log" del /q "build\dist\健康提醒\health_reminder.log"
 
