@@ -208,3 +208,31 @@ check("英文格式化正常", i18n_mod.t("tip.next", 9, 30) == "Next reminder i
 i18n_mod.set_language("zh")
 check("切回中文正常", i18n_mod.t("menu.quit") == "退出", i18n_mod.t("menu.quit"))
 check("非法语言回落系统", i18n_mod.set_language("xx") in (True, False))
+
+print("[12] 非生效时段还要等多久")
+import hr.app as _app
+from hr import config as _cfgmod
+
+
+class _Shell(object):
+    """只借两个纯函数用，不启动界面。"""
+    cfg = _cfgmod.sanitize({})
+    _in_range = staticmethod(_app.App._in_range)
+    _next_active = _app.App._next_active
+
+
+def _epoch(y, mo, d, h, mi):
+    return real_time.mktime((y, mo, d, h, mi, 0, 0, 0, -1))
+
+
+sh = _Shell()
+check("周一 10:00 在时段内 -> 0", sh._next_active(_epoch(2026, 11, 30, 10, 0)) == 0,
+      sh._next_active(_epoch(2026, 11, 30, 10, 0)))
+check("周一 08:30 -> 还有 30 分", sh._next_active(_epoch(2026, 11, 30, 8, 30)) == 30,
+      sh._next_active(_epoch(2026, 11, 30, 8, 30)))
+check("周日 16:43 -> 明天 09:00 共 977 分",
+      sh._next_active(_epoch(2026, 11, 29, 16, 43)) == 977,
+      sh._next_active(_epoch(2026, 11, 29, 16, 43)))
+check("周五 19:00 -> 周一 09:00 共 3720 分",
+      sh._next_active(_epoch(2026, 12, 4, 19, 0)) == 3720,
+      sh._next_active(_epoch(2026, 12, 4, 19, 0)))

@@ -51,6 +51,9 @@ ZH_TABLE = {
     "tip.soon": "健康提醒 · 稍后开始计时",
     "tip.reason": "健康提醒 · %s",
     "tip.next": "距下次提醒 %d 分 %d 秒",
+    "tip.until_active": "距生效还有 %d 小时 %d 分",
+    "tip.until_active_min": "距生效还有 %d 分钟",
+    "tip.lunch_until": "午休中，%s 继续",
 
     # ---- 设置窗口里的状态行 ----
     "status.paused": "状态：已暂停提醒（托盘菜单里可以恢复）",
@@ -192,6 +195,9 @@ EN_TABLE = {
     "tip.soon": "Health Reminder — starting soon",
     "tip.reason": "Health Reminder — %s",
     "tip.next": "Next reminder in %d min %d s",
+    "tip.until_active": "Back on duty in %dh %dm",
+    "tip.until_active_min": "Back on duty in %d min",
+    "tip.lunch_until": "Lunch break, back at %s",
 
     "status.paused": "Status: paused (resume from the tray menu)",
     "status.focus": "Status: focus mode, %d min left",

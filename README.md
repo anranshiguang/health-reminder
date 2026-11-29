@@ -78,15 +78,16 @@ Grab one from the [Releases](https://github.com/anranshiguang/health-reminder/re
 
 1. Run `HealthReminder-x.y.z-Setup.exe`
 2. Click through (you can change the folder)
-3. It launches at the end — look for the green cup icon in the tray
+3. It launches at the end — look for a blue icon with a stretching figure in the tray
 
 ### Portable
 
-1. Unzip to a **local disk** (e.g. `D:\Tools\HealthReminder\`)
+1. Unzip to any **local folder** — Chinese characters and spaces are fine
 2. Run `健康提醒.exe` (the file name stays Chinese; the UI follows your system language)
 3. A `config.json` appears next to the exe on first run
 
-> ⚠️ Don't run it from a USB stick or a cloud-sync folder. Paths with non-ASCII characters plus spaces occasionally break PyInstaller builds.
+> ⚠️ Just don't run it from a **USB stick or a cloud-sync folder**: autostart would point at a path
+> that disappears when the drive is unplugged. Non-ASCII paths are not a problem.
 
 ## Usage
 
@@ -133,7 +134,7 @@ A broken config can't crash it: invalid values are clamped back into range on lo
 No. Unsigned executables always trigger SmartScreen. Click *More info → Run anyway*. If that bothers you, download the portable zip or build it yourself.
 
 **I can't find the icon on Windows 11.**
-Windows 11 hides new tray icons behind the `^` chevron. Open it and drag the cup icon onto the taskbar to pin it.
+Windows 11 hides new tray icons behind the `^` chevron. Open it and drag the blue icon onto the taskbar to pin it.
 
 **Does it pop up over full-screen games and videos?**
 Yes, on purpose. The card shows above everything for a few seconds. The one exception is *exclusive* full-screen 3D games, which take over the display output entirely — no window can appear over them, by OS design.

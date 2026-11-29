@@ -54,6 +54,7 @@ class App(object):
         self.counting = True
         self._last_tick = time.time()
         self._last_title = 0.0
+        self._last_tip = ""
         self._locked = False
         self._dnd = False
         self._last_lock_check = 0.0
@@ -100,6 +101,10 @@ class App(object):
         S = pystray.Menu.SEPARATOR
         # 菜单文字都用 lambda 取，切换语言后调 update_menu() 就能整体刷新
         return pystray.Menu(
+            # 第一行是「只读状态」：某些美化工具 / Win11 折叠区里 tooltip 不显示，
+            # 右键菜单里照样能看到倒计时，不至于「完全不知道还剩多久」
+            M(lambda i: self._tooltip(), None, enabled=False),
+            S,
             M(lambda i: i18n.t("menu.test"), self._act(self.test_reminder), default=True),
             S,
             M(lambda i: i18n.t("menu.resume") if self.paused else i18n.t("menu.pause"),
@@ -420,6 +425,39 @@ class App(object):
         short_sec = max(60, self.cfg["short_min"] * 60)
         return max(0.0, (self.k + 1) * short_sec - self.counter)
 
+    def _next_active(self, now):
+        """还要等多久才进入生效时段，返回分钟数（0 表示现在就在时段内）。"""
+        lt = time.localtime(now)
+        cfg = self.cfg
+        s = config.to_minutes(cfg["active_start"])
+        e = config.to_minutes(cfg["active_end"])
+        cur = lt.tm_hour * 60 + lt.tm_min
+        for add in range(0, 8):
+            day = (lt.tm_wday + add) % 7 + 1
+            if day not in cfg["workdays"]:
+                continue
+            if add == 0:
+                if self._in_range(cur, s, e):
+                    return 0
+                if s > cur:
+                    return s - cur
+                continue
+            return (1440 - cur) + (add - 1) * 1440 + s
+        return 0
+
+    def _idle_hint(self):
+        """不计时的时候，尽量说「还有多久」，而不是只报状态。"""
+        if self.reason == "reason.offhours":
+            mins = self._next_active(time.time())
+            if mins > 0:
+                if mins >= 60:
+                    return i18n.t("tip.until_active", mins // 60, mins % 60)
+                return i18n.t("tip.until_active_min", mins)
+            return i18n.t("reason.offhours")
+        if self.reason == "reason.lunch":
+            return i18n.t("tip.lunch_until", self.cfg["lunch_end"])
+        return i18n.t(self.reason)
+
     def _tooltip(self):
         if self.paused:
             return i18n.t("tip.paused")
@@ -429,7 +467,7 @@ class App(object):
         if time.time() < self.armed_at:
             return i18n.t("tip.soon")
         if not self.counting:
-            return i18n.t("tip.reason", i18n.t(self.reason))
+            return i18n.t("tip.reason", self._idle_hint())
         r = int(self._next_remain())
         return i18n.t("tip.next", r // 60, r % 60)
 
@@ -440,7 +478,7 @@ class App(object):
             return i18n.t("status.focus",
                           max(1, int((self.focus_until - time.time()) // 60) + 1))
         if not self.counting:
-            return i18n.t("status.idle", i18n.t(self.reason))
+            return i18n.t("status.idle", self._idle_hint())
         r = int(self._next_remain())
         return i18n.t("status.normal", i18n.t(self.reason), r // 60, r % 60)
 
@@ -451,10 +489,20 @@ class App(object):
         self._set_title()
 
     def _set_title(self):
+        """只在文字真的变了才写 title。
+
+        原因：pystray 每次赋 title 都会向系统发一次 NIM_MODIFY，
+        而这个动作会让正在显示的 tooltip 消失。倒计时每秒都在变，
+        如果每次都推，用户鼠标刚移上去就被刷掉了 —— 看起来就像「没有提示」。
+        """
         if self.icon is None:
             return
+        txt = self._tooltip()
+        if txt == self._last_tip:
+            return
+        self._last_tip = txt
         try:
-            self.icon.title = self._tooltip()
+            self.icon.title = txt
         except Exception:
             pass
 
@@ -463,7 +511,7 @@ class App(object):
             return
         try:
             self.icon.icon = self._icon_gray if (self.paused or self._suppressed()) else self._icon_green
-            self.icon.title = self._tooltip()
+            self._set_title()
             self.icon.update_menu()
         except Exception:
             pass

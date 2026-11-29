@@ -14,8 +14,8 @@ You can change it later in Settings -> System -> Language.
 1. Start it
 ----------------------------------------
 
-There is no main window. After launching, look for a green cup icon in the
-notification area (bottom-right). On Windows 11 it may be hidden behind the
+There is no main window. After launching, look for a blue icon (a white
+stretching figure) in the notification area (bottom-right). On Windows 11 it may be hidden behind the
 "^" chevron - open it and drag the icon onto the taskbar to pin it.
 
 If Windows shows "Windows protected your PC", click "More info" -> "Run anyway".
@@ -34,7 +34,7 @@ Open config folder     Jumps to config.json
 About                  Version and repository
 Quit                   The only way to close it
 
-Icon colour: green = counting, grey = paused / focus / do not disturb.
+Icon colour: blue = counting, grey = paused / focus / do not disturb.
 Hover the icon to see the time until the next reminder.
 
 ----------------------------------------
