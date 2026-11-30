@@ -9,7 +9,6 @@
 import datetime
 import os
 import queue
-import random
 import sys
 import threading
 import time
@@ -42,14 +41,16 @@ class App(object):
         self.root.title(i18n.t("about.name"))
         self._apply_tk_scaling()
         self.cmds = queue.Queue()
-        self.toast = ToastManager(self.root, lambda: self.cfg)
+        self.toast = ToastManager(self.root, lambda: self.cfg, self._toast_moved)
 
         self.counter = 0.0      # 累计久坐秒数
         self.k = 0              # 已跨过的短间隔格子数
         self.water_counter = 0.0  # 距上次喝水提醒的秒数（和久坐独立）
+        self.custom_counter = 0.0  # 自定义提醒的独立计时
         self.paused = False
         self.focus_until = 0.0
         self.snooze_at = 0.0
+        self.snooze_kind = "short"   # 稍后到点时按原等级弹对应提醒
         self.pending_long = False
         self.last_fire = 0.0
         self.reason = "reason.normal"
@@ -137,22 +138,22 @@ class App(object):
         self._menu_closed_at = time.time()
 
     def _menu_items(self):
-        """自绘菜单的内容。5 元组：(类型, 文字, 回调, 是否勾选, 是否可点)。"""
+        """自绘菜单的内容。6 元组：(类型, 文字, 回调, 是否勾选, 是否可点, 图标)。
+
+        菜单只留日常操作：测试 / 暂停 / 专注 / 设置 / 退出。
+        开机自启、配置文件夹、关于都收进设置窗口 —— 右键菜单越短越好用。
+        """
         return [
             ("status", self._tooltip()),
             ("sep",),
-            ("item", i18n.t("menu.test"), self.test_reminder, False, True),
+            ("item", i18n.t("menu.test"), self.test_reminder, False, True, "play"),
             ("item", i18n.t("menu.resume") if self.paused else i18n.t("menu.pause"),
-             self.toggle_pause, False, True),
-            ("item", self._focus_label(), self.toggle_focus, False, True),
+             self.toggle_pause, False, True, "pause"),
+            ("item", self._focus_label(), self.toggle_focus, False, True, "cup"),
             ("sep",),
-            ("item", i18n.t("menu.autostart"), self.toggle_autostart,
-             winapi.autostart_enabled(), True),
-            ("item", i18n.t("menu.settings"), self.open_settings, False, True),
-            ("item", i18n.t("menu.config_folder"), self.reveal_config, False, True),
+            ("item", i18n.t("menu.settings"), self.open_settings, False, True, "gear"),
             ("sep",),
-            ("item", i18n.t("menu.about"), self.open_about, False, True),
-            ("item", i18n.t("menu.quit"), self.quit_app, False, True),
+            ("item", i18n.t("menu.quit"), self.quit_app, False, True, "quit"),
         ]
 
     def _menu(self):
@@ -170,12 +171,8 @@ class App(object):
               self._act(self.toggle_pause)),
             M(lambda i: self._focus_label(), self._act(self.toggle_focus)),
             S,
-            M(lambda i: i18n.t("menu.autostart"), self._act(self.toggle_autostart),
-              checked=lambda i: winapi.autostart_enabled()),
             M(lambda i: i18n.t("menu.settings"), self._act(self.open_settings)),
-            M(lambda i: i18n.t("menu.config_folder"), self._act(self.reveal_config)),
             S,
-            M(lambda i: i18n.t("menu.about"), self._act(self.open_about)),
             M(lambda i: i18n.t("menu.quit"), self._act(self.quit_app)),
         )
 
@@ -220,8 +217,10 @@ class App(object):
         if now >= self.armed_at and self.counting:
             self.counter += dt
             self.water_counter += dt
+            self.custom_counter += dt
             self._check_due(now)
             self._check_water(now)
+            self._check_custom(now)
 
         if self.pending_long and not self._suppressed():
             if now - self.last_fire >= MIN_GAP:
@@ -231,9 +230,7 @@ class App(object):
 
         if self.snooze_at and now >= self.snooze_at and not self._suppressed():
             self.snooze_at = 0.0
-            self.toast.show(i18n.t("app.short_title"), i18n.t("app.snooze_sub"),
-                            "short", 4, None)
-            self._beep()
+            self._fire_snooze_due()
             self._reset_cycle()
 
         self._refresh_title(now)
@@ -266,6 +263,13 @@ class App(object):
                 lt.tm_hour * 60 + lt.tm_min,
                 config.to_minutes(cfg["lunch_start"]),
                 config.to_minutes(cfg["lunch_end"])):
+            self._reset_cycle()
+            return False, "reason.lunch"
+
+        if cfg.get("night_enabled") and self._in_range(
+                lt.tm_hour * 60 + lt.tm_min,
+                config.to_minutes(cfg["night_start"]),
+                config.to_minutes(cfg["night_end"])):
             self._reset_cycle()
             return False, "reason.lunch"
 
@@ -330,10 +334,32 @@ class App(object):
     def _fire_water(self):
         self.last_fire = time.time()
         self._beep()
-        self._beep()          # 两声短音，比普通提醒稍微醒目一点
         extra = min(60, self.cfg["toast_seconds"] + 2)
         self.toast.show(i18n.t("app.water_title"), i18n.t("app.water_sub"),
-                        "water", extra, None)
+                        "water", extra, self._on_snooze)
+
+    def _check_custom(self, now):
+        """自定义提醒：和久坐、喝水都独立，间隔用户自己定。"""
+        if not self.cfg.get("custom_enabled", False):
+            return
+        sec = max(60, int(self.cfg.get("custom_min", 45)) * 60)
+        if self.custom_counter < sec:
+            return
+        if now - self.last_fire < MIN_GAP:
+            return
+        self.custom_counter = 0.0
+        self._fire_custom()
+
+    def _fire_custom(self):
+        self.last_fire = time.time()
+        self._beep()
+        title = (self.cfg.get("custom_title") or "").strip() or \
+            i18n.t("app.custom_title")
+        sub = (self.cfg.get("custom_body") or "").strip() or \
+            i18n.t("app.custom_sub")
+        strong = self.cfg.get("custom_type", "normal") == "strong"
+        # 普通提醒 10 秒后自己消失；增强提醒要用户点一下才关
+        self.toast.show(title, sub, "custom", 10, None, sticky=strong)
 
     def _check_due(self, now):
         short_sec = max(60, self.cfg["short_min"] * 60)
@@ -360,10 +386,14 @@ class App(object):
 
         self.k = k
         if due_long:
-            self._fire_long()
-            self._reset_cycle()
+            # 运动提醒关了就跳过这一轮，不弹休息提醒顶替
+            if self.cfg.get("long_enabled", True):
+                self._fire_long()
+                self._reset_cycle()
         else:
-            self._fire_short()
+            # 休息提醒关了就跳过这一轮
+            if self.cfg.get("short_enabled", True):
+                self._fire_short()
 
     # ---------------- 弹窗 ----------------
     def _fire_short(self):
@@ -375,23 +405,57 @@ class App(object):
     def _fire_long(self):
         self.last_fire = time.time()
         self._beep()
-        self.toast.show(i18n.t("app.long_title"),
-                        i18n.t("app.long_sub", random.choice(i18n.actions())),
+        act = max(1, int(self.cfg.get("activity_min", 1)))
+        sub = i18n.t("app.long_sub_min", act) if act != 1 else i18n.t("app.long_sub")
+        self.toast.show(i18n.t("app.long_title"), sub,
                         "long", self.cfg["toast_seconds"], self._on_snooze)
 
     def _info(self, title_key, sub_key):
         """用同一个弹窗给一条短提示（4 秒，不带按钮）。"""
         self.toast.show(i18n.t(title_key), i18n.t(sub_key), "short", 4, None)
 
-    def _on_snooze(self):
+    def _fire_snooze_due(self):
+        """稍后 5 分钟到了：按原来那一级弹一条简短提醒。"""
+        self._beep()
+        kind = self.snooze_kind
+        if kind == "water":
+            title, sub = i18n.t("app.water_title"), i18n.t("app.water_sub")
+        elif kind == "long":
+            title, sub = i18n.t("app.long_title"), i18n.t("app.long_sub")
+        else:
+            title, sub = i18n.t("app.short_title"), i18n.t("app.snooze_sub")
+        self.toast.show(title, sub, kind, 5, None)
+
+    def _on_snooze(self, kind="short"):
+        self.snooze_kind = kind
         self.snooze_at = time.time() + SNOOZE_MINUTES * 60
 
     def _beep(self):
         if not self.cfg.get("sound"):
             return
+        vol = max(0, min(3, int(self.cfg.get("volume_level", 2))))
+        if vol == 0:                    # 音量 0 = 静音
+            return
+        choice = self.cfg.get("sound_choice", "chime")
         try:
-            # MB_ICONASTERISK 比默认的 MB_OK 更轻，不刺耳
-            winsound.MessageBeep(MB_ICONASTERISK)
+            if choice == "bell":
+                winsound.MessageBeep(winsound.MB_ICONEXCLAMATION)
+            elif choice == "soft":
+                winsound.MessageBeep(winsound.MB_ICONASTERISK)
+            elif choice == "tick":
+                winsound.Beep(880, 60)
+            else:                       # chime：两声轻提示，档位越高越密
+                winsound.MessageBeep(MB_ICONASTERISK)
+                if vol >= 2:
+                    self.root.after(120, lambda: self._safe_beep(1175, 70))
+                if vol >= 3:
+                    self.root.after(240, lambda: self._safe_beep(1568, 70))
+        except Exception:
+            pass
+
+    def _safe_beep(self, freq, ms):
+        try:
+            winsound.Beep(freq, ms)
         except Exception:
             pass
 
@@ -445,7 +509,20 @@ class App(object):
                 self._settings = None
         self._settings = settings_ui.open_window(
             self.root, self.cfg, self._apply_cfg, self.status_text,
-            on_close=self._on_settings_closed)
+            on_close=self._on_settings_closed, on_open_config=self.reveal_config)
+
+    def _toast_moved(self, x, y, w=0, h=0):
+        """提示条被拖到新位置：夹回屏幕后写进配置，下次还出现在这儿。"""
+        try:
+            x, y = winapi.clamp_to_screen(int(x), int(y), int(w), int(h))
+        except Exception:
+            pass
+        self.cfg["toast_x"] = int(x)
+        self.cfg["toast_y"] = int(y)
+        try:
+            config.save(self.cfg)
+        except Exception:
+            pass
 
     def _on_settings_closed(self):
         self._settings = None
@@ -459,6 +536,7 @@ class App(object):
         lang_changed = i18n.set_language(cfg.get("language", "auto"))
         self._reset_cycle()
         self.water_counter = 0.0      # 改了间隔就从现在重新算
+        self.custom_counter = 0.0
         self._last_tick = time.time()
         self._refresh_tray()
         if lang_changed:

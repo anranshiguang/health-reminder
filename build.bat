@@ -31,6 +31,10 @@ if exist build rmdir /s /q build
   --icon assets\icon.ico ^
   --add-data "assets\icon.ico;assets" ^
   --add-data "assets\icon_mask.png;assets" ^
+  --add-data "assets\toast_sport.png;assets" ^
+  --add-data "assets\toast_rest.png;assets" ^
+  --add-data "assets\toast_water.png;assets" ^
+  --add-data "assets\toast_book.png;assets" ^
   --distpath build\dist --workpath build\work ^
   --exclude-module numpy --exclude-module pandas --exclude-module matplotlib ^
   --exclude-module scipy --exclude-module PyQt5 --exclude-module unittest ^

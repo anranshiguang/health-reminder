@@ -42,9 +42,11 @@ It does one thing: **when you've been sitting too long, it says so once, then di
 | Tray only | No main window. It starts and stays in the notification area |
 | Timed reminders | 10 min "move a bit", 30 min "stand up and move" by default |
 | Water reminder | Once an hour by default, with a blue water-drop badge — stays 2 seconds longer and beeps twice so it stands out |
-| Top-right card | Rounded borderless card, fades in and out, gone in a few seconds |
+| Custom reminder | Your own title and message, your own interval (1–720 min), normal (fades in 10 s) or strong (needs a click) |
+| Toast card | Borderless rounded dark card, fades in and out; a single "Got it" button |
+| **Place it anywhere** | Top right, bottom right, or Custom — drag the card wherever you like and it's remembered 3 seconds after you let go |
 | **Never steals focus** | Real `WS_EX_NOACTIVATE`, not just a topmost illusion. Your caret stays where it was |
-| Hover to pause | Move the mouse over the card and the countdown stops, so you can hit Snooze |
+| Hover to pause | Hover the card and the countdown and progress bar freeze until you move away |
 | Rounded tray menu | The right-click menu is a self-drawn rounded card, matching the toast, with the countdown on the top row |
 | Pause / Focus | One click in the tray, or "Focus for 1 hour" with no interruptions at all |
 | Idle detection | 5 minutes without keyboard or mouse means you're away, so nothing accumulates |
@@ -53,6 +55,7 @@ It does one thing: **when you've been sitting too long, it says so once, then di
 | Windows DND | Optional: stay silent while Windows Focus Assist / Do Not Disturb is on |
 | Start with Windows | Per-user `Run` key, no admin rights; counting starts 30 s after boot |
 | Single instance | Double-clicking again just says "already running" |
+| Direct input | Click any number or time field and just type (`2130` or `21:30` both work); click elsewhere to commit. Mouse wheel still adjusts, Ctrl + wheel steps by 5 |
 | High DPI | 125% / 150% / mixed-scaling multi-monitor all render correctly |
 | Chinese / English | Follows your system language, switchable in Settings |
 | Portable / installer | Unzip-and-run build, or an installer with a proper uninstaller |
@@ -120,7 +123,13 @@ Where it lives: installer → `%APPDATA%\HealthReminder\config.json`; portable �
 | `long_min` | `30` | 2–360 | Long reminder interval, **must be a multiple of `short_min`** |
 | `water_enabled` | `true` | — | Enable the water reminder |
 | `water_min` | `60` | 15–240 | Water reminder interval (minutes), on its own clock |
+| `custom_enabled` | `false` | — | Turn the custom reminder on |
+| `custom_min` | `45` | 1–720 | Custom reminder interval (minutes) |
+| `custom_title` / `custom_body` | `""` | 40 / 120 chars | Title and message of the custom reminder |
+| `custom_type` | `normal` | — | `normal` (fades in 10 s) / `strong` (stays until clicked) |
 | `toast_seconds` | `8` | 3–60 | How long a card stays (hover pauses the countdown) |
+| `toast_position` | `topright` | — | `topright` / `bottomright` / `custom` |
+| `toast_x` / `toast_y` | `-1` | — | Coordinates for the custom position; written 3 s after you drop the card, `-1` = never dragged |
 | `sound` | `true` | — | Play the soft system notification sound |
 | `workdays` | `[1,2,3,4,5]` | 1–7 | 1 = Monday … 7 = Sunday |
 | `active_start` / `active_end` | `09:00` / `18:00` | — | Active window; `22:00`–`06:00` means overnight |

@@ -7,7 +7,7 @@
 
 和 toast.py 一样用「抠色透明」做圆角：四角涂成一个几乎不会出现的品红，
 系统按颜色把那些像素抠掉。代价是不能用抗锯齿，否则边缘会留一圈粉毛边，
-所以卡片全部按 1:1 硬边绘制。
+所以卡片全部按 1:1 硬边绘制；卡片内部的图标用 3 倍超采样再缩回，保证干净。
 """
 import tkinter as tk
 from tkinter import font as tkfont
@@ -20,19 +20,88 @@ KEY = "#FF00FE"
 KEY_RGB = (255, 0, 254)
 
 CARD = (255, 255, 255)
-BORDER = (219, 226, 238)
+BORDER = (226, 232, 240)
 SEP = (237, 241, 247)
-HOVER = (237, 243, 253)
+HOVER = (239, 246, 255)
+STATUS_BG = (232, 240, 254)     # 顶部浅蓝状态区
+STATUS_FG = (37, 99, 235)
 
-FG = "#2B3341"
-FG_MUTED = "#7C8798"
-FG_HOVER = "#1F5ECB"
-RADIUS = 10
-PAD_X = 16           # 文字距卡片左右边
-ROW_H = 32           # 普通行高
-STATUS_H = 30
+FG = (31, 41, 55)
+FG_MUTED = (100, 116, 139)
+FG_HOVER = (29, 78, 216)
+DANGER = (220, 38, 38)
+RADIUS = 12
+PAD_X = 14
+ROW_H = 34
+STATUS_H = 34
 SEP_H = 9
-CHECK_W = 20         # 左侧勾选标记占位
+ICON_W = 22           # 图标占位宽
+CHECK_W = 16          # 勾选标记占位
+
+_ICON_CACHE = {}
+
+
+def _draw_icon(name, size, color):
+    """简约线性图标，3 倍超采样后缩回，边缘平滑。"""
+    key = (name, color, size)
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+    K = 3
+    s = size * K
+    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    c = color
+    w = max(1, 2 * K)
+    m = 3 * K
+    if name == "play":                      # 立即测试：播放三角
+        d.polygon([(m + K, m), (m + K, s - m), (s - m - K, s // 2)], fill=c)
+    elif name == "pause":                   # 暂停：两条竖条
+        d.rounded_rectangle([m + K, m, m + 3 * K, s - m], radius=K, fill=c)
+        d.rounded_rectangle([s - m - 3 * K, m, s - m - K, s - m], radius=K, fill=c)
+    elif name == "clock":                   # 顶部状态：时钟
+        d.ellipse([m, m, s - m, s - m], outline=c, width=w)
+        d.line([s // 2, s // 2, s // 2, m + 4 * K], fill=c, width=w)
+        d.line([s // 2, s // 2, s - m - 5 * K, s // 2 + 2 * K],
+               fill=c, width=w)
+    elif name == "cup":                     # 专注：咖啡杯（免打扰）
+        d.rounded_rectangle([m + 2 * K, m + 4 * K, s - m - 5 * K, s - m],
+                            radius=2 * K, outline=c, width=w)
+        d.arc([s - m - 10 * K, s // 2 - 5 * K, s - m + 2 * K, s // 2 + 5 * K],
+              270, 90, fill=c, width=w)
+        d.line([m + 2 * K, s - m + 2 * K, s - m - 4 * K, s - m + 2 * K],
+               fill=c, width=w)
+    elif name == "focus":                   # 兼容旧调用：月亮
+        d.pieslice([m, m, s - m, s - m], 60, 300, fill=c)
+        d.ellipse([s // 2 - K, m + K, s - m + 3 * K, s - m - K], fill=(0, 0, 0, 0))
+    elif name == "power":                   # 开机：电源符号（粗线圆弧+竖线）
+        d.arc([m + K, m + K, s - m - K, s - m - K], 130, 410, fill=c, width=3 * K)
+        d.line([s // 2, m, s // 2, s // 2], fill=c, width=3 * K)
+    elif name == "gear":                    # 设置：实心圆 + 内白点（简化齿轮）
+        cx = cy = s // 2
+        ro = s // 2 - m
+        ri = ro // 2
+        d.ellipse([cx - ro, cy - ro, cx + ro, cy + ro], fill=c)
+        d.ellipse([cx - ri, cy - ri, cx + ri, cy + ri], fill=(0, 0, 0, 0))
+    elif name == "folder":                  # 文件夹
+        d.rounded_rectangle([m, m + 3 * K, s - m, s - m], radius=K,
+                            outline=c, width=w)
+        d.line([m, m + 3 * K, m + 4 * K, m + K, s // 2, m + K],
+               fill=c, width=w)
+    elif name == "info":                    # 关于：圆圈 i
+        d.ellipse([m, m, s - m, s - m], outline=c, width=w)
+        d.ellipse([s // 2 - K, m + 3 * K, s // 2 + K, m + 5 * K], fill=c)
+        d.line([s // 2, m + 7 * K, s // 2, s - m - 3 * K], fill=c, width=w)
+    elif name == "quit":                    # 退出：箭头出门
+        d.line([m + 2 * K, s // 2, s - m - 4 * K, s // 2], fill=c, width=w)
+        d.line([s - m - 8 * K, s // 2 - 4 * K, s - m - 4 * K, s // 2],
+               fill=c, width=w)
+        d.line([s - m - 8 * K, s // 2 + 4 * K, s - m - 4 * K, s // 2],
+               fill=c, width=w)
+        d.line([s - m - 2 * K, m + K, s - m - 2 * K, s - m - K],
+               fill=c, width=w)
+    out = im.resize((size, size), Image.LANCZOS)
+    _ICON_CACHE[key] = ImageTk.PhotoImage(out)
+    return _ICON_CACHE[key]
 
 
 def _card_image(w, h):
@@ -43,23 +112,27 @@ def _card_image(w, h):
     return im
 
 
-def _hover_image(w, h):
-    """hover 底的四个角要填卡片白，不能填透明色。
-
-    填透明色的后果是那四个小三角会被系统一并抠掉，直接透出桌面，
-    在浅色卡片上像被蛀了四个洞。
-    """
+def _status_image(w, h):
+    """顶部状态区底：浅蓝圆角块，四角填卡片白（不能填透明色）。"""
     im = Image.new("RGB", (w, h), CARD)
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=6, fill=HOVER)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=8, fill=STATUS_BG)
+    return im
+
+
+def _hover_image(w, h):
+    """hover 底四角填卡片白，避免被抠出四个洞。"""
+    im = Image.new("RGB", (w, h), CARD)
+    d = ImageDraw.Draw(im)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=7, fill=HOVER)
     return im
 
 
 class TrayMenu(object):
-    """items 是一个列表，元素为：
-        ("status", 文本)                  —— 顶部只读状态
-        ("sep",)                          —— 分隔线
-        ("item", 文本, 回调, 勾选, 可用)    —— 可点的一行
+    """items 元素：
+        ("status", 文本)
+        ("sep",)
+        ("item", 文本, 回调, 勾选, 可用, 图标key)
     """
 
     def __init__(self, root, items):
@@ -69,13 +142,14 @@ class TrayMenu(object):
         self.closed = False
 
         fam = i18n_font()
-        self.f_text = (fam, -int(round(13 * self.scale)))
-        self.f_status = (fam, -int(round(12 * self.scale)))
+        self.f_text = (fam, -int(round(12 * self.scale)))
+        self.f_status = (fam, -int(round(11.5 * self.scale)))
 
         self.row_h = int(ROW_H * self.scale)
         self.status_h = int(STATUS_H * self.scale)
         self.sep_h = int(SEP_H * self.scale)
         self.pad_x = int(PAD_X * self.scale)
+        self.icon_w = int(ICON_W * self.scale)
         self.check_w = int(CHECK_W * self.scale)
 
         self.w = self._measure()
@@ -106,18 +180,14 @@ class TrayMenu(object):
                                                  state="hidden")
         self._hover_row = -1
 
-        self.rows = []          # (y0, y1, item)
+        self.rows = []
         self._draw()
-
         self.win = win
         self._prev_fg = prev_fg
         self._place()
         win.update_idletasks()
-        hwnd = winapi.toplevel_hwnd(win)
         win.deiconify()
         win.lift()
-        # 菜单要抢焦点才能收到 Esc 和「点到别处就关」，所以这里不还原前台；
-        # 关掉菜单时再还回去。
         try:
             win.focus_force()
         except tk.TclError:
@@ -129,15 +199,17 @@ class TrayMenu(object):
         win.bind("<Escape>", lambda e: self.close())
         win.bind("<FocusOut>", lambda e: self.close())
 
-    # ---------- 尺寸 ----------
     def _measure(self):
         try:
             ft = tkfont.Font(root=self.root, font=self.f_text)
+            fs = tkfont.Font(root=self.root, font=self.f_status)
             widest = max([ft.measure(x[1]) for x in self.items
-                          if x[0] in ("status", "item")] + [80])
+                          if x[0] == "item"] +
+                         [fs.measure(x[1]) for x in self.items if x[0] == "status"] +
+                         [80])
         except Exception:
-            widest = int(180 * self.scale)
-        return widest + self.pad_x * 2 + self.check_w + int(22 * self.scale)
+            widest = int(170 * self.scale)
+        return widest + self.pad_x * 2 + self.icon_w + self.check_w + int(16 * self.scale)
 
     def _measure_height(self):
         h = 0
@@ -154,16 +226,14 @@ class TrayMenu(object):
         px, py = self.root.winfo_pointerxy()
         left, top, right, bottom = winapi.workarea_at_cursor()
         gap = int(6 * self.scale)
-        # 托盘在屏幕右下角：优先往左上展开，放不下再翻到右边 / 下边
         x = px - self.w - gap if px - self.w - gap >= left else px + gap
         y = py - self.h - gap if py - self.h - gap >= top else py + gap
         self.win.geometry("%dx%d+%d+%d" % (self.w, self.h,
                                            max(left, min(x, right - self.w)),
-                                           max(top, y)))
+                                           max(top, min(y, bottom - self.h))))
 
-    # ---------- 绘制 ----------
     def _draw(self):
-        y = int(6 * self.scale)
+        y = int(5 * self.scale)
         for it in self.items:
             if it[0] == "sep":
                 ly = y + self.sep_h // 2
@@ -172,29 +242,54 @@ class TrayMenu(object):
                 y += self.sep_h
                 continue
             if it[0] == "status":
-                self.canvas.create_text(self.pad_x, y + self.status_h // 2,
-                                        anchor="w", text=it[1], fill=FG_MUTED,
+                inset = int(4 * self.scale)
+                self._status_bg = ImageTk.PhotoImage(
+                    _status_image(self.w - inset * 2, self.status_h))
+                self.canvas.create_image(inset, y, anchor="nw", image=self._status_bg)
+                # 时钟小图标
+                clk = _draw_icon("clock", int(15 * self.scale), STATUS_FG)
+                self.canvas.create_image(inset + int(8 * self.scale),
+                                         y + (self.status_h - int(15 * self.scale)) // 2,
+                                         anchor="nw", image=clk)
+                self.canvas.create_text(inset + int(28 * self.scale),
+                                        y + self.status_h // 2, anchor="w",
+                                        text=it[1], fill="#%02X%02X%02X" % STATUS_FG,
                                         font=self.f_status)
                 y += self.status_h
                 continue
 
-            _, text, cb, checked, enabled = it
-            tx = self.pad_x + (self.check_w if checked is not None else 0)
-            fg = FG if enabled else FG_MUTED
-            self.canvas.create_text(tx, y + self.row_h // 2, anchor="w",
-                                    text=text, fill=fg, font=self.f_text,
-                                    tags=("t%d" % len(self.rows),))
+            text, cb, checked, enabled = it[1], it[2], it[3], it[4]
+            icon_key = it[5] if len(it) > 5 else None
+            idx = len(self.rows)
+            cy = y + self.row_h // 2
+            # 图标
+            if icon_key:
+                ic = _draw_icon(icon_key, int(16 * self.scale),
+                                DANGER if icon_key == "quit" else
+                                (FG if enabled else FG_MUTED))
+                self.canvas.create_image(self.pad_x, cy - int(8 * self.scale),
+                                         anchor="nw", image=ic,
+                                         tags=("i%d" % idx,))
+            tx = self.pad_x + self.icon_w
+            fg = ("#%02X%02X%02X" % DANGER if icon_key == "quit" else
+                  ("#%02X%02X%02X" % FG if enabled else
+                   "#%02X%02X%02X" % FG_MUTED))
+            self.canvas.create_text(tx, cy, anchor="w", text=text, fill=fg,
+                                    font=self.f_text, tags=("t%d" % idx,))
+            # 勾选放在最右
             if checked:
-                cx = self.pad_x + int(3 * self.scale)
-                cy = y + self.row_h // 2
-                self.canvas.create_line(cx, cy, cx + 4 * self.scale, cy + 4 * self.scale,
-                                        cx + 11 * self.scale, cy - 5 * self.scale,
-                                        fill="#2F6BEB", width=max(1, int(1.6 * self.scale)),
-                                        capstyle="round", joinstyle="round")
+                cx = self.w - self.pad_x - int(10 * self.scale)
+                self.canvas.create_line(
+                    cx - int(4 * self.scale), cy,
+                    cx - int(1 * self.scale), cy + int(4 * self.scale),
+                    cx + int(4 * self.scale), cy - int(4 * self.scale),
+                    fill="#%02X%02X%02X" % STATUS_FG,
+                    width=max(1, int(2 * self.scale)),
+                    capstyle="round", joinstyle="round",
+                    tags=("c%d" % idx,))
             self.rows.append((y, y + self.row_h, it))
             y += self.row_h
 
-    # ---------- 交互 ----------
     def _row_at(self, y):
         for i, (y0, y1, _) in enumerate(self.rows):
             if y0 <= y < y1:
@@ -216,16 +311,19 @@ class TrayMenu(object):
         self.canvas.coords(self._hover_id, self.pad_x // 2,
                            y0 + int(2 * self.scale))
         self.canvas.itemconfigure(self._hover_id, state="normal")
-        self.canvas.tag_raise(self._hover_id)
+        # hover 底图在 _draw() 之前创建，本来就位于所有行元素下方。
+        # 不要把它 tag_raise 到最上层，否则会盖住图标和勾选标记。
         for j in range(len(self.rows)):
+            self.canvas.tag_raise("i%d" % j)
             self.canvas.tag_raise("t%d" % j)
+            self.canvas.tag_raise("c%d" % j)
 
     def _on_click(self, e):
         i = self._row_at(e.y)
         if i < 0:
             return
         item = self.rows[i][2]
-        _, text, cb, checked, enabled = item
+        text, cb, enabled = item[1], item[2], item[4]
         if not enabled or cb is None:
             return
         self.close()

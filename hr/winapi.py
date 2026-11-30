@@ -177,15 +177,31 @@ def dpi_scale_of_window(hwnd):
 
 
 # ---------------- 屏幕 ----------------
-def workarea_at_cursor():
-    """鼠标所在显示器的可用区域（已扣掉任务栏），返回 (left, top, right, bottom)。"""
-    hmon = _cursor_monitor()
+def workarea_at(x, y):
+    """指定坐标所在显示器的可用区域（已扣掉任务栏），返回 (left, top, right, bottom)。"""
+    hmon = _monitor_at(x, y)
     mi = MONITORINFO()
     mi.cbSize = ctypes.sizeof(mi)
     if not hmon or not user32.GetMonitorInfoW(hmon, ctypes.byref(mi)):
         return (0, 0, 1920, 1080)
     r = mi.rcWork
     return (r.left, r.top, r.right, r.bottom)
+
+
+def workarea_at_cursor():
+    """鼠标所在显示器的可用区域（已扣掉任务栏），返回 (left, top, right, bottom)。"""
+    pt = wt.POINT()
+    if not user32.GetCursorPos(ctypes.byref(pt)):
+        return (0, 0, 1920, 1080)
+    return workarea_at(pt.x, pt.y)
+
+
+def clamp_to_screen(x, y, w, h):
+    """把窗口位置夹进它所在那块屏幕，避免自定义位置在换分辨率后跑到屏幕外。"""
+    left, top, right, bottom = workarea_at(x + w // 2, y + h // 2)
+    x = max(left, min(int(x), right - w))
+    y = max(top, min(int(y), bottom - h))
+    return x, y
 
 
 # ---------------- 空闲 / 锁屏 ----------------

@@ -1,27 +1,18 @@
 # -*- coding: utf-8 -*-
-"""验证「点击控件 -> 该行标签放大变绿，3 秒后复原」跨卡片一致。"""
+"""验证「提醒开关关掉 -> 对应数字选择器禁用，打开 -> 恢复」联动。"""
+import os
 import sys
-import tkinter as tk
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-sys.path.insert(0, ".")
-from hr import i18n, settings_ui as s
+import tkinter as tk
+from hr import config, i18n, settings_ui as s
 
 i18n.set_language("zh")
 s._prep_font()
 root = tk.Tk()
 root.withdraw()
-
-# 两张卡片，模拟不同分组
-cards = []
-for title in ("提醒节奏", "生效时间"):
-    holder = s._card(root, title)
-    cards.append(holder)
-
-c0, c1 = cards
-rows0 = [c0.row("每隔"), c0.row("喝水提醒", tk.BooleanVar(value=True))]
-rows1 = [c1.row("生效时段"), c1.row("空闲超过")]
-for c in cards:
-    c.hint("说明文字")
+cfg = config.sanitize({})
+holder = s.SettingsWindow(root, cfg, lambda c: None, lambda: "状态")
 
 ok = 0
 
@@ -33,27 +24,30 @@ def check(name, cond, extra=""):
         ok += 1
 
 
-# 每张卡片都高亮自己的第一行
-for c in cards:
-    first = sorted(c.row_labels)[0]
-    c.highlight(first)
-    lbl, font, fg = c.row_labels[first]
-    check("高亮后变绿", lbl.cget("fg") == "#16A34A", lbl.cget("fg"))
-    check("高亮后放大", "11" in str(lbl.cget("font")), lbl.cget("font"))
+def state(w):
+    return str(w.cget("state"))
 
-# 同一张卡片切换到第二行，第一行必须复原
-first = sorted(c0.row_labels)[0]
-second = sorted(c0.row_labels)[1]
-lbl0, font0, fg0 = c0.row_labels[first]
-lbl1 = c0.row_labels[second][0]
-c0.highlight(second)
-check("切换后旧行复原", lbl0.cget("fg") == fg0, lbl0.cget("fg"))
-check("切换后新行变绿", lbl1.cget("fg") == "#16A34A", lbl1.cget("fg"))
 
-# 3 秒超时（直接调回调，不等真实时间）
-c0._unhighlight()
-check("超时后复原", lbl1.cget("fg") != "#16A34A", lbl1.cget("fg"))
+# 三个开关默认开，对应数字框可用
+check("默认休息框可用", state(holder.short_num) == "normal", state(holder.short_num))
+check("默认运动框可用", state(holder.long_num) == "normal", state(holder.long_num))
+check("默认喝水框可用", state(holder.water_num) == "normal", state(holder.water_num))
+
+# 关掉休息 -> 休息框禁用，其余不受影响
+holder.short_en.set(False)
+check("关休息->休息框禁用", state(holder.short_num) == "disabled", state(holder.short_num))
+check("关休息->运动框仍可用", state(holder.long_num) == "normal", state(holder.long_num))
+
+# 关掉运动 -> 运动和活动时长都禁用
+holder.long_en.set(False)
+check("关运动->运动框禁用", state(holder.long_num) == "disabled", state(holder.long_num))
+check("关运动->活动时长禁用", state(holder.activity_num) == "disabled",
+      state(holder.activity_num))
+
+# 重新打开恢复
+holder.short_en.set(True)
+check("开休息->休息框恢复", state(holder.short_num) == "normal", state(holder.short_num))
 
 print("\n%d 项通过" % ok)
-if ok != 7:
+if ok != 8:
     raise SystemExit(1)

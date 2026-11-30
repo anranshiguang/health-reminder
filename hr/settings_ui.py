@@ -1,30 +1,27 @@
 # -*- coding: utf-8 -*-
 """设置 / 关于窗口（有界面的部分就这两个，平时不占屏幕）。
 
-视觉层是手写的：白色卡片 + 1px 淡边框 + 统一行距 + 主次按钮。
-没有引第三方 UI 库 —— tkinter 是系统自带的，好看与否只取决于
-配色和留白，跟内存没关系。窗口打开期间多几 MB，关掉立刻释放，
-托盘常驻的开销一点没变。
+布局完全对齐参考图：
+    顶部一条标题栏（图标 + 名称）
+    左侧白色导航栏，选中项是浅蓝圆角胶囊
+    右侧浅灰底上排白色圆角卡片，一页放得下、不需要滚动
+    底部固定操作栏（恢复默认 / 取消 / 保存）
+
+视觉层全部手写（tkinter + Pillow），没有引第三方 UI 库 —— 窗口打开期间
+多几 MB，关掉立刻释放，托盘常驻的开销一点没变。
 """
 import tkinter as tk
 from tkinter import font as tkfont
-from tkinter import messagebox, ttk
+from tkinter import messagebox
 
-from . import __version__, config, i18n
+from . import __version__, config, i18n, winapi
+from . import fluent as F
 
-WIN_W = 500
+WIN_W = 1020
+WIN_H = 810
+NAV_W = 196
 LANG_CODES = ("auto", "zh", "en")
-
-BG = "#F4F6FA"          # 窗口底色
-CARD = "#FFFFFF"        # 卡片
-BORDER = "#E3E8F0"      # 卡片描边
-TEXT = "#2A3342"        # 正文
-TITLE = "#161E2B"       # 卡片标题
-MUTED = "#8A94A6"       # 说明文字
-ACCENT = "#2F6BEB"      # 主色
-ACCENT_D = "#1F58C8"    # 主色按下
-OK = "#22C55E"          # 状态点
-LABEL_W = 88            # 左列标签宽度（像素），保证所有输入框竖直对齐
+VOL_PCT = {0: "0%", 1: "40%", 2: "70%", 3: "100%"}
 
 
 def _prep_font():
@@ -36,27 +33,7 @@ def _prep_font():
         pass
 
 
-def _style():
-    """统一控件外观。
-
-    刻意不用 clam 主题：它能把边框颜色改得很精致，但复选框的勾会被画成
-    一个「✕」，在 Windows 上看着像出错。系统自带主题（vista）的勾、下拉
-    箭头都更正常，只需把控件底色对齐卡片的白，别留一块灰。
-    """
-    st = ttk.Style()
-    st.configure(".", background=CARD, foreground=TEXT)
-    for name in ("TEntry", "TSpinbox"):
-        st.configure(name, fieldbackground="#FFFFFF", background="#FFFFFF",
-                     insertcolor=TEXT, padding=(5, 2))
-    st.configure("TCheckbutton", background=CARD, foreground=TEXT,
-                 focuscolor=CARD, padding=0)
-    st.map("TCheckbutton", background=[("active", CARD), ("pressed", CARD)])
-    st.configure("TCombobox", padding=(5, 2))
-    st.map("TCombobox", fieldbackground=[("readonly", "#FFFFFF")])
-
-
 def _set_icon(win):
-    """窗口左上角用自绘图标，别留 Tk 的羽毛。"""
     from .icon import ico_path
     p = ico_path()
     if not p:
@@ -67,543 +44,721 @@ def _set_icon(win):
         pass
 
 
-def _day_names():
-    return [(d, i18n.t("day.%d" % d)) for d in range(1, 8)]
+def _lbl(parent, text, bold=False, fg=None, size=9):
+    return tk.Label(parent, text=text, bg=F.SURFACE, fg=fg or F.TEXT,
+                    font=F._font(size, bold), anchor="w")
 
 
-# ---------------- 小部件 ----------------
-class _Card(object):
-    """一张白卡片的可编辑区域。
-
-    卡里所有行都 grid 在同一个容器上 —— 这是关键。早先每行各建一个 Frame
-    各自 grid，列宽由各自那一行最长的标签决定，于是「生效时段」的输入框在
-    x=108、「午休免打扰」在 x=126，肉眼一看就是歪的。挂在同一张网格上，
-    列宽取全卡最宽的那个标签，所有输入框必然落在同一条竖线上。
-    """
-
-    def __init__(self, inner, area):
-        self.inner = inner
-        self.area = area
-        self.n = 0
-        self.row_labels = {}     # 行号 -> (标签控件, 原字体, 原颜色)
-
-    def _register(self, r, widget):
-        """记住这一行的标签控件，供「选中整行时放大变色」用。"""
-        if widget is None:
-            return
-        self.row_labels[r] = (widget, widget.cget("font"), widget.cget("fg"))
-
-    def row(self, label=None, check=None):
-        r = self.n
-        self.n += 1
-        if check is not None:
-            # 开关型：勾选框连同文字就是左列，右边的输入框照样对齐
-            chk = _Check(self.area, label or "", check)
-            chk.grid(row=r, column=0, sticky="w", pady=1)
-            chk._hr_card, chk._hr_row = self, r
-            self._register(r, chk.label)
-        elif label:
-            lbl = tk.Label(self.area, text=label, bg=CARD, fg=TEXT, anchor="w",
-                           font=(i18n.font(), 9))
-            lbl.grid(row=r, column=0, sticky="w", pady=1)
-            self._register(r, lbl)
-        box = tk.Frame(self.area, bg=CARD)
-        box.grid(row=r, column=1, sticky="w", pady=1)
-        box._hr_card, box._hr_row = self, r
-        return box
-
-    def full(self, text, var):
-        """整行一句话的勾选框，跨两列、贴着卡片左边缘。"""
-        chk = _Check(self.area, text, var)
-        chk.grid(row=self.n, column=0, columnspan=2, sticky="w", pady=1)
-        chk._hr_card, chk._hr_row = self, self.n
-        self._register(self.n, chk.label)
-        self.n += 1
-
-    def highlight(self, r):
-        """选中第 r 行：只把这一行左边的标签文字放大、变绿，3 秒后复原。
-
-        全卡片共用这一套逻辑 —— 不管是数字框、时间框还是勾选框，点到哪一行
-        都调用它。不画整行的底框，也不高亮框里的数字（框本来就小，放大挤不下）。
-        """
-        prev = getattr(self, "_hl", None)
-        if prev:
-            lbl, font, fg = prev
-            try:
-                lbl.configure(font=font, fg=fg)
-            except tk.TclError:
-                pass
-        self._hl = None
-        if getattr(self, "_hl_job", None):
-            try:
-                self.area.after_cancel(self._hl_job)
-            except Exception:
-                pass
-            self._hl_job = None
-        item = self.row_labels.get(r)
-        if not item:
-            return
-        lbl, font, fg = item
-        try:
-            lbl.configure(font=(i18n.font(), 11, "bold"), fg="#16A34A")
-        except tk.TclError:
-            return
-        self._hl = item
-        self._hl_job = self.area.after(3000, self._unhighlight)
-
-    def _unhighlight(self):
-        self._hl_job = None
-        prev = getattr(self, "_hl", None)
-        if prev:
-            lbl, font, fg = prev
-            try:
-                lbl.configure(font=font, fg=fg)
-            except tk.TclError:
-                pass
-            self._hl = None
-
-    def wire(self, box, r):
-        """给这一行的所有控件挂上「一交互就高亮行标签」。
-
-        bind 用 add="+" 追加，不会覆盖控件自己的点击 / 滚轮处理。
-        """
-        seen = set()
-
-        def walk(w):
-            if id(w) in seen:
-                return
-            seen.add(id(w))
-            try:
-                w.bind("<Button-1>", lambda e, rr=r: self.highlight(rr), add="+")
-                w.bind("<MouseWheel>", lambda e, rr=r: self.highlight(rr), add="+")
-            except tk.TclError:
-                pass
-            for child in w.winfo_children():
-                walk(child)
-
-        walk(box)
-
-    def hint(self, s):
-        """灰色说明文字也走网格，这样它的位置跟着调用顺序走。
-
-        早先为了让说明文字缩进，用 pack 塞进卡片容器 —— 结果它永远排在
-        所有 grid 行的下面，把「系统集成」里本该紧跟复选框的说明挤到了
-        最底部，中间还空出一段。
-        """
-        lbl = tk.Label(self.area, text=s, bg=CARD, fg=MUTED, anchor="w",
-                       justify="left", font=(i18n.font(), 8), wraplength=400)
-        lbl.grid(row=self.n, column=0, columnspan=2, sticky="w", pady=(5, 1))
-        self.n += 1
+def _row(parent, r, label, build, minsize=104, pady=4):
+    """Grid 一行：左边固定宽标签，右边控件区。保证各行左端严格对齐。"""
+    parent.columnconfigure(0, minsize=minsize)
+    lb = _lbl(parent, label)
+    lb.grid(row=r, column=0, sticky="w", pady=pady, padx=(0, 18))
+    box = tk.Frame(parent, bg=F.SURFACE)
+    box.grid(row=r, column=1, sticky="w", pady=pady)
+    build(box)
+    return box
 
 
-def _card(parent, title, note=None):
-    """一张白卡片，返回可放内容的 _Card。note 是标题右边的灰色小字，
-    用来放「格式示例」这类一句话说明，省一行高度。"""
-    outer = tk.Frame(parent, bg=CARD, highlightbackground=BORDER,
-                     highlightthickness=1)
-    outer.pack(fill="x", pady=(0, 8))
-    inner = tk.Frame(outer, bg=CARD, padx=14, pady=10)
-    inner.pack(fill="x")
-    head = tk.Frame(inner, bg=CARD)
-    head.pack(anchor="w", pady=(0, 6))
-    tick = tk.Frame(head, bg=ACCENT, width=3, height=12)
-    tick.pack(side="left", padx=(0, 7))
-    tick.pack_propagate(False)
-    tk.Label(head, text=title, bg=CARD, fg=TITLE,
-             font=(i18n.font(), 9, "bold")).pack(side="left")
-    if note:
-        tk.Label(head, text=note, bg=CARD, fg=MUTED,
-                 font=(i18n.font(), 8)).pack(side="left", padx=(10, 0))
-    area = tk.Frame(inner, bg=CARD)
-    area.pack(fill="x")
-    area.columnconfigure(0, minsize=LABEL_W)
-    area.columnconfigure(1, weight=1)
-    return _Card(inner, area)
+class _NavItem(tk.Canvas):
+    """导航项：选中时浅蓝圆角胶囊 + 蓝色文字，hover 有淡灰反馈。"""
 
-
-def _text(parent, s, color=TEXT, size=9, bold=False, wrap=0):
-    f = (i18n.font(), size, "bold") if bold else (i18n.font(), size)
-    lbl = tk.Label(parent, text=s, bg=CARD, fg=color, font=f,
-                   anchor="w", justify="left")
-    if wrap:
-        lbl.configure(wraplength=wrap)
-    return lbl
-
-
-class _NumBox(tk.Canvas):
-    """自绘数字框：右侧上下箭头各占一半、紧贴无空隙。
-
-    ttk.Spinbox 的箭头是系统画的，上下两个按钮之间有一道明显的凹槽，
-    在一个 22px 高的小框里显得很空。这里整块自己画：白底 + 淡边框 +
-    两个首尾相连的三角，点上半 +1、下半 -1，滚轮同样有效。
-    """
-
-    def __init__(self, parent, var, lo, hi, width=54, height=22):
-        tk.Canvas.__init__(self, parent, width=width, height=height, bg=CARD,
-                           highlightthickness=0, bd=0)
-        self.var, self.lo, self.hi = var, lo, hi
-        self.w, self.h = width, height
-        self.arrow_x = width - 17
-        self.entry = tk.Entry(self, textvariable=var, bd=0, relief="flat",
-                              bg="#FFFFFF", fg=TEXT, justify="center",
-                              highlightthickness=0, insertbackground=ACCENT,
-                              font=(i18n.font(), 9), width=3)
-        self._draw()
-        self.bind("<Button-1>", self._click)
-        self.bind("<MouseWheel>", self._wheel)
-        self.bind("<Motion>", self._motion)
-        self.bind("<Leave>", lambda e: self._paint_arrows())
-        self.entry.bind("<MouseWheel>", self._wheel)
-        var.trace("w", lambda *a: self._paint_arrows())
-
-    def _draw(self):
-        self.delete("all")
-        self.create_rectangle(0.5, 0.5, self.w - 0.5, self.h - 0.5,
-                              fill="#FFFFFF", outline=BORDER)
-        self.create_window(1, 1, anchor="nw", window=self.entry,
-                           width=self.arrow_x - 2, height=self.h - 2)
-        self._paint_arrows()
-
-    def _paint_arrows(self, hover=None):
-        # 先清掉旧的箭头（保留边框和 Entry 窗口）
-        for it in getattr(self, "_arrows", ()):
-            try:
-                self.delete(it)
-            except tk.TclError:
-                pass
-        ax, mid = self.arrow_x, self.h // 2
-        # 右侧做成上下两格浅灰按钮，铺满高度、中间只隔一条 1px 细线。
-        # 每格中央一个小三角（不是过去那种拉满的菱形），鼠标移上去整格变蓝。
-        items = []
-        for name, y0, y1 in (("up", 4, mid - 2), ("down", mid + 2, self.h - 4)):
-            active = hover == name
-            cx = ax + (self.w - ax) / 2.0
-            if name == "up":
-                pts = (cx, y0, cx - 3, y1, cx + 3, y1)
-            else:
-                pts = (cx - 3, y0, cx + 3, y0, cx, y1)
-            items.append(self.create_polygon(
-                pts, fill=ACCENT if active else "#8FA0B8", outline=""))
-        # 中间一条淡分隔线即可，不再画整块浅灰格子
-        self._arrows = tuple(items)
-
-    def _motion(self, e):
-        if e.x < self.arrow_x:
-            hover = None
-        else:
-            hover = "up" if e.y < self.h // 2 else "down"
-        if hover != getattr(self, "_hover", None):
-            self._hover = hover
-            self._paint_arrows(hover)
-
-    def _step(self, d):
-        try:
-            v = int(self.var.get())
-        except (ValueError, tk.TclError):
-            return
-        self.var.set(max(self.lo, min(self.hi, v + d)))
-
-    def _click(self, e):
-        if e.x >= self.arrow_x:
-            self._step(1 if e.y < self.h // 2 else -1)
-        else:
-            self.entry.focus_set()
-
-    def _wheel(self, e):
-        self._step(1 if e.delta > 0 else -1)
-        return "break"
-
-
-class _TimeBox(tk.Canvas):
-    """自绘时间框：点「时」改时、点「分」改分。
-
-    选中的一半放大、变绿，而不是像 Entry 那样把整块文字刷成蓝色；
-    3 秒没有操作就自动取消选中。滚轮作用于当前选中的那一半，
-    没点击过时按原来的整体 5 分钟步进，保证老习惯还能用。
-    """
-
-    IDLE_MS = 3000
-    GREEN = "#16A34A"
-
-    def __init__(self, parent, var, width=64, height=22):
+    def __init__(self, parent, icon, label, command, width=NAV_W - 32,
+                 height=44):
         tk.Canvas.__init__(self, parent, width=width, height=height,
-                           bg=CARD, highlightthickness=0, bd=0)
-        self.var = var
+                           bg=F.SURFACE, highlightthickness=0, bd=0,
+                           cursor="hand2")
         self.w, self.h = width, height
-        self.part = None          # None / 'h' / 'm'
-        self._idle = None
-        self._draw()
-        self.bind("<Button-1>", self._click)
-        self.bind("<MouseWheel>", self._wheel)
-        self.bind("<Destroy>", self._on_destroy)
-        var.trace("w", lambda *a: self._draw())
+        self.command = command
+        self.icons = {False: F._line_icon(icon, 18, F.MUTED),
+                      True: F._line_icon(icon, 18, F.ACCENT)}
+        self._active = False
+        self._hover = False
+        self.bind("<Button-1>", lambda e: self.command())
+        self.bind("<Enter>", lambda e: self._set_hover(True))
+        self.bind("<Leave>", lambda e: self._set_hover(False))
+        self._draw(label)
 
-    def _parse(self):
-        try:
-            hh, mm = self.var.get().strip().split(":")
-            return int(hh), int(mm)
-        except Exception:
-            return 0, 0
+    def _set_hover(self, on):
+        self._hover = on
+        self._draw(self._label)
 
-    def _draw(self):
+    def set_active(self, on):
+        self._active = on
+        self._draw(self._label)
+
+    def _draw(self, label):
+        self._label = label
         self.delete("all")
-        # 浅灰底 + 稍深的描边，才能在白色卡片上看清框的边界
-        self.create_rectangle(0.5, 0.5, self.w - 0.5, self.h - 0.5,
-                              fill="#F8FAFD", outline="#C3CDDC")
-        hh, mm = self._parse()
-        # 框里的数字始终普通显示。选中的视觉反馈交给行标签（放大变绿），
-        # 因为框本身只有 64px 宽，数字放大后会挤掉冒号，得不偿失。
-        fh = fm = (i18n.font(), 9)
-        ch = cm = TEXT
-        try:
-            ft = tkfont.Font(root=self, family=i18n.font(), size=9)
-            half = ft.measure("00") + 1
-            colon = ft.measure(":")
-        except Exception:
-            half, colon = 14, 4
-        total = half * 2 + colon
-        x = (self.w - total) / 2.0
-        y = self.h // 2
-        self.create_text(x, y, text="%02d" % hh, font=fh, fill=ch, anchor="w")
-        self.create_text(x + half, y, text=":", font=(i18n.font(), 9),
-                         fill=MUTED, anchor="w")
-        self.create_text(x + half + colon, y, text="%02d" % mm,
-                         font=fm, fill=cm, anchor="w")
-
-    def _touch(self):
-        """每次操作都重新计时 3 秒，到点恢复普通样式。"""
-        if self._idle:
-            try:
-                self.after_cancel(self._idle)
-            except Exception:
-                pass
-        self._idle = self.after(self.IDLE_MS, self._deselect)
-        self._draw()
-
-    def _deselect(self):
-        self._idle = None
-        self.part = None
-        self._draw()
-
-    def _click(self, e):
-        self.part = "h" if e.x < self.w // 2 else "m"
-        self._touch()
-
-    def _wheel(self, e):
-        hh, mm = self._parse()
-        d = 1 if e.delta > 0 else -1
-        if self.part == "h":
-            hh = (hh + d) % 24
-        elif self.part == "m":
-            step = 1 if (e.state & 0x0004) else 5
-            mm = (mm + step * d) % 60
+        if self._active:
+            bg = F.ACCENT_L
+        elif self._hover:
+            bg = F.HOVER
         else:
-            mins = (hh * 60 + mm + d * 5) % 1440
-            hh, mm = mins // 60, mins % 60
-        self.var.set("%02d:%02d" % (hh, mm))
-        self._touch()
-        return "break"
-
-    def _on_destroy(self, e):
-        if self._idle:
-            try:
-                self.after_cancel(self._idle)
-            except Exception:
-                pass
-            self._idle = None
-
-
-class _Check(tk.Frame):
-    """自绘复选框：文字在前、方框在后，点哪都切换。"""
-
-    def __init__(self, parent, text, variable, size=12):
-        tk.Frame.__init__(self, parent, bg=CARD)
-        self.var = variable
-        self.size = size
-        self.label = tk.Label(self, text=text, bg=CARD, fg=TEXT, anchor="w",
-                              font=(i18n.font(), 9))
-        self.label.pack(side="left")
-        self.box = tk.Canvas(self, width=size + 2, height=size + 2, bg=CARD,
-                             highlightthickness=0, bd=0)
-        self.box.pack(side="left", padx=(6, 0))
-        self._draw()
-        variable.trace("w", lambda *a: self._draw())
-        for w in (self, self.box):
-            w.bind("<Button-1>", self._toggle)
-        for child in self.winfo_children():
-            child.bind("<Button-1>", self._toggle)
-
-    def _draw(self):
-        c = self.box
-        c.delete("all")
-        s = self.size
-        on = bool(self.var.get())
-        c.create_rectangle(1, 1, s + 1, s + 1, fill="#FFFFFF" if not on else ACCENT,
-                           outline=BORDER if not on else ACCENT)
-        if on:
-            c.create_line(3, s // 2 + 1, 6, s - 1, fill="#FFFFFF", width=2)
-            c.create_line(6, s - 1, s, 2, fill="#FFFFFF", width=2)
-
-    def _toggle(self, e):
-        self.var.set(not bool(self.var.get()))
-
-
-def _btn(parent, s, cmd, primary=False):
-    if primary:
-        return tk.Button(parent, text=s, command=cmd, bg=ACCENT, fg="#FFFFFF",
-                         activebackground=ACCENT_D, activeforeground="#FFFFFF",
-                         relief="flat", bd=0, padx=22, pady=6, cursor="hand2",
-                         font=(i18n.font(), 9))
-    return tk.Button(parent, text=s, command=cmd, bg=CARD, fg=TEXT,
-                     activebackground="#EDF1F8", activeforeground=TEXT,
-                     relief="flat", bd=0, padx=16, pady=6, cursor="hand2",
-                     highlightbackground=BORDER, highlightthickness=1,
-                     font=(i18n.font(), 9))
+            bg = F.SURFACE
+        key = ("nav", self.w, self.h, bg)
+        if key not in F._IMG_CACHE:
+            F._IMG_CACHE[key] = F.ImageTk.PhotoImage(
+                F._rounded(self.w, self.h, 10, fill=bg))
+        self.create_image(0, 0, anchor="nw", image=F._IMG_CACHE[key])
+        fg = F.ACCENT if self._active else (F.TEXT if self._hover else F.MUTED)
+        self.create_image(16, self.h // 2, anchor="w",
+                          image=self.icons[self._active])
+        self.create_text(46, self.h // 2, anchor="w", text=label, fill=fg,
+                         font=F._font(9, self._active))
 
 
 class SettingsWindow(object):
-    def __init__(self, root, cfg, on_save, get_status=None, on_close=None):
+    def __init__(self, root, cfg, on_save, get_status=None, on_close=None,
+                 on_open_config=None):
         _prep_font()
-        _style()
         self.on_save = on_save
         self.on_close = on_close
+        self.on_open_config = on_open_config
         self.get_status = get_status
+        self.cfg_in = cfg
         self._status_job = None
+        self._toast_job = None
+        self._preview = None
+        # 卡片右上角开关的登记表：key -> (变量, 开关控件, 容器)
+        self._toggles = {}
+        self._hint_labels = {}
+        self._hint_job = None
+        self._hint_key = None
 
         self.win = tk.Toplevel(root)
         self.win.title(i18n.t("set.title"))
+        self.win.configure(bg=F.BG)
+        # 固定窗口尺寸：用户之前拖窄后导航占满、右侧内容被压没，
+        # 设置页不是文档窗口，不需要自由缩放。
         self.win.resizable(False, False)
-        self.win.configure(bg=BG)
+        # 高分屏（125%/150%）下字体被 Tk 放大，窗口也要跟着放大，否则字会顶出去
+        self.ui_scale = max(1.0, winapi.dpi_scale())
+        self.win_w = int(WIN_W * self.ui_scale)
+        self.win_h = int(WIN_H * self.ui_scale)
+        self.win.minsize(self.win_w, self.win_h)
+        self.win.maxsize(self.win_w, self.win_h)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         _set_icon(self.win)
 
-        self._build_header()
-        body = tk.Frame(self.win, bg=BG, padx=16, pady=14)
-        body.pack(fill="both", expand=True)
+        self._make_vars(cfg)
 
-        # ---- 提醒节奏 ----
-        c = _card(body, i18n.t("group.rhythm"))
+        # 布局顺序：顶部栏 → 底部栏 → 中间主体（pack 时先占两端，中间自动铺满）
+        self._build_topbar()
+        self._build_footer()
+        body = tk.Frame(self.win, bg=F.BG)
+        body.pack(side="top", fill="both", expand=True)
+        self._build_nav(body)
+
+        right = tk.Frame(body, bg=F.BG)
+        right.pack(side="left", fill="both", expand=True, padx=(22, 22),
+                   pady=(14, 12))
+        self.content = right
+
+        self.pages = {}
+        self._build_page_reminders()
+        self._build_page_more()
+        self._build_page_about()
+
+        self._show_page("reminders")
+        # 键盘习惯：Esc 关掉不保存，Ctrl+S 保存
+        self.win.bind("<Escape>", lambda e: self.close())
+        self.win.bind("<Control-s>", lambda e: self._save())
+        self.win.bind("<Control-S>", lambda e: self._save())
+        # 点窗口里任何地方：把还开着的输入框收起并提交
+        self.win.bind("<Button-1>", self._on_any_click, add="+")
+        self._center()
+        self._tick_status()
+
+    def _on_any_click(self, e):
+        """点空白处 = 确认：数字框里的值自动生效，文字框取消选中。
+
+        子控件的点击先执行，这里再兜底，所以点到另一个输入框时它不会被误提交。
+        """
+        try:
+            F.dismiss_editors(self.win, e.x_root, e.y_root)
+        except Exception:
+            pass
+
+    # ---------- 变量 ----------
+    def _make_vars(self, cfg):
         self.short_var = tk.IntVar(value=cfg["short_min"])
         self.long_var = tk.IntVar(value=cfg["long_min"])
-        b = c.row(i18n.t("set.every"))
-        _NumBox(b, self.short_var, 1, 180).pack(side="left")
-        _text(b, i18n.t("set.min_short")).pack(side="left", padx=(6, 0))
-        b = c.row(i18n.t("set.every"))
-        _NumBox(b, self.long_var, 2, 360).pack(side="left")
-        _text(b, i18n.t("set.min_long")).pack(side="left", padx=(6, 0))
-        self.water_var = tk.BooleanVar(value=cfg.get("water_enabled", True))
-        self.water_min_var = tk.IntVar(value=cfg.get("water_min", 60))
-        b = c.row(i18n.t("set.water"), self.water_var)
-        _NumBox(b, self.water_min_var, 15, 240).pack(side="left")
-        _text(b, i18n.t("set.water_min")).pack(side="left", padx=(6, 0))
-        c.hint(i18n.t("set.rhythm_hint"))
-
-        # ---- 提示窗 ----
-        c = _card(body, i18n.t("group.toast"))
+        self.short_en = tk.BooleanVar(value=cfg.get("short_enabled", True))
+        self.long_en = tk.BooleanVar(value=cfg.get("long_enabled", True))
+        self.water_en = tk.BooleanVar(value=cfg.get("water_enabled", True))
+        self.water_var = tk.IntVar(value=cfg.get("water_min", 60))
+        # 自定义提醒
+        self.custom_en = tk.BooleanVar(value=cfg.get("custom_enabled", False))
+        self.custom_var = tk.IntVar(value=cfg.get("custom_min", 45))
+        self.custom_title = tk.StringVar(value=cfg.get("custom_title", ""))
+        self.custom_body = tk.StringVar(value=cfg.get("custom_body", ""))
+        self._type_codes = ["normal", "strong"]
+        self._type_names = [i18n.t("type.normal"), i18n.t("type.strong")]
+        _ct = cfg.get("custom_type", "normal")
+        self.custom_type_var = tk.StringVar(
+            value=self._type_names[self._type_codes.index(_ct)]
+            if _ct in self._type_codes else self._type_names[0])
+        self.activity_var = tk.IntVar(value=cfg.get("activity_min", 1))
         self.toast_var = tk.IntVar(value=cfg["toast_seconds"])
         self.sound_var = tk.BooleanVar(value=cfg["sound"])
-        b = c.row(i18n.t("set.stay"))
-        _NumBox(b, self.toast_var, 3, 60).pack(side="left")
-        _text(b, i18n.t("set.seconds_auto")).pack(side="left", padx=(6, 0))
-        _Check(b, i18n.t("set.sound"), self.sound_var).pack(side="left", padx=(12, 0))
-        c.hint(i18n.t("set.toast_hint"))
-
-        # ---- 生效时间（含久坐判定，两者都是「算不算时间」） ----
-        c = _card(body, i18n.t("group.hours"), i18n.t("set.hours_note"))
+        self.sound_choice = tk.StringVar(value=i18n.t("snd." + cfg.get("sound_choice", "chime")))
+        self.volume_var = tk.IntVar(value=cfg.get("volume_level", 2))
+        self.hover_var = tk.BooleanVar(value=cfg.get("hover_pause", True))
+        self.position_var = tk.StringVar(value=cfg.get("toast_position", "topright"))
         self.start_var = tk.StringVar(value=cfg["active_start"])
         self.end_var = tk.StringVar(value=cfg["active_end"])
-        b = c.row(i18n.t("set.active_range"))
-        _TimeBox(b, self.start_var).pack(side="left")
-        _text(b, i18n.t("set.to")).pack(side="left", padx=6)
-        _TimeBox(b, self.end_var).pack(side="left")
-
-        self.lunch_var = tk.BooleanVar(value=cfg["lunch_enabled"])
-        self.lunch_s_var = tk.StringVar(value=cfg["lunch_start"])
-        self.lunch_e_var = tk.StringVar(value=cfg["lunch_end"])
-        b = c.row(i18n.t("set.lunch"), self.lunch_var)
-        _TimeBox(b, self.lunch_s_var).pack(side="left")
-        _text(b, i18n.t("set.to")).pack(side="left", padx=6)
-        _TimeBox(b, self.lunch_e_var).pack(side="left")
-
-        b = c.row(i18n.t("set.workdays"))
-        self.day_vars = {}
-        for d, name in _day_names():
-            v = tk.BooleanVar(value=d in cfg["workdays"])
-            self.day_vars[d] = v
-            _Check(b, name, v).pack(side="left", padx=(0, 6))
-
+        self.lunch_en = tk.BooleanVar(value=cfg["lunch_enabled"])
+        self.lunch_s = tk.StringVar(value=cfg["lunch_start"])
+        self.lunch_e = tk.StringVar(value=cfg["lunch_end"])
+        self.night_en = tk.BooleanVar(value=cfg.get("night_enabled", False))
+        self.night_s = tk.StringVar(value=cfg.get("night_start", "22:00"))
+        self.night_e = tk.StringVar(value=cfg.get("night_end", "08:00"))
+        self.day_vars = {d: tk.BooleanVar(value=d in cfg["workdays"])
+                         for d in range(1, 8)}
         self.idle_var = tk.IntVar(value=cfg["idle_minutes"])
-        b = c.row(i18n.t("set.idle"))
-        _NumBox(b, self.idle_var, 1, 120).pack(side="left")
-        _text(b, i18n.t("set.idle_min")).pack(side="left", padx=(6, 0))
-
-        # ---- 系统与语言 ----
-        c = _card(body, i18n.t("group.system"))
+        self.autostart_var = tk.BooleanVar(value=winapi.autostart_enabled())
         self.dnd_var = tk.BooleanVar(value=cfg.get("respect_dnd", False))
-        c.full(i18n.t("set.dnd"), self.dnd_var)
-        c.hint(i18n.t("set.dnd_hint"))
-
         self._lang_codes = list(LANG_CODES)
         self._lang_names = [i18n.t("lang." + x) for x in self._lang_codes]
         cur = cfg.get("language", "auto")
         self.lang_var = tk.StringVar(
             value=self._lang_names[self._lang_codes.index(cur)]
             if cur in self._lang_codes else self._lang_names[0])
-        b = c.row(i18n.t("set.lang_label"))
-        ttk.Combobox(b, textvariable=self.lang_var, values=self._lang_names,
-                     state="readonly", width=13).pack(side="left")
 
-        # 所有卡片的每一行都接上「交互即高亮该行标签」，一套逻辑通用。
-        self._wire_all(body)
-
-        self._build_footer()
-        self._center()
-        self._tick_status()
-
-    def _wire_all(self, parent):
-        """找出所有带 _hr_card 标记的容器，统一接上行高亮。"""
-        for w in parent.winfo_children():
-            card, r = getattr(w, "_hr_card", None), getattr(w, "_hr_row", None)
-            if card is not None and r is not None:
-                card.wire(w, r)
-            self._wire_all(w)
-
-    # ---------- 头部 / 底部 ----------
-    def _build_header(self):
-        head = tk.Frame(self.win, bg=CARD)
-        head.pack(fill="x")
-        inner = tk.Frame(head, bg=CARD, padx=16, pady=13)
+    # ---------- 顶部 ----------
+    def _build_topbar(self):
+        bar = tk.Frame(self.win, bg=F.SURFACE)
+        bar.pack(side="top", fill="x")
+        inner = tk.Frame(bar, bg=F.SURFACE, padx=22, pady=14)
         inner.pack(fill="x")
+        # 顶部只留一处标题，靠图标建立品牌感，不再重复系统标题栏文字
+        try:
+            from PIL import Image as _Image, ImageTk as _ITK
+            from .icon import ico_path
+            im = _Image.open(ico_path()).convert("RGBA").resize(
+                (32, 32), _Image.LANCZOS)
+            self._header_icon = _ITK.PhotoImage(im)
+            tk.Label(inner, image=self._header_icon, bg=F.SURFACE,
+                     bd=0).pack(side="left", padx=(0, 12))
+        except Exception:
+            pass
+        tk.Label(inner, text=i18n.t("set.subtitle"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(13, True)).pack(side="left")
+        # 运行状态挪到标题栏右侧：下面的内容页就多出一整行的高度
+        self.status_canvas = tk.Canvas(inner, bg=F.SURFACE, width=460,
+                                       height=30, highlightthickness=0, bd=0)
+        self.status_canvas.pack(side="right")
+        self.status_text = i18n.t("set.status_dash")
+        self._redraw_status()
+        tk.Frame(self.win, bg=F.BORDER, height=1).pack(side="top", fill="x")
 
-        self.status_var = tk.StringVar(value=i18n.t("set.status_dash"))
-        dot = tk.Canvas(inner, width=9, height=9, bg=CARD,
-                        highlightthickness=0, bd=0)
-        dot.pack(side="left", pady=(3, 0))
-        dot.create_oval(1, 1, 8, 8, fill=OK, outline="")
-        tk.Label(inner, textvariable=self.status_var, bg=CARD, fg=TEXT,
-                 font=(i18n.font(), 9)).pack(side="left", padx=(8, 0))
-        tk.Label(inner, text="v" + __version__, bg=CARD, fg=MUTED,
-                 font=(i18n.font(), 8)).pack(side="right")
+    def _build_nav(self, parent):
+        nav = tk.Frame(parent, bg=F.SURFACE, width=NAV_W)
+        nav.pack(side="left", fill="y")
+        nav.pack_propagate(False)
+        wrap = tk.Frame(nav, bg=F.SURFACE)
+        wrap.pack(fill="x", padx=16, pady=(16, 0))
+        self.nav_items = {}
+        for key, label, icon in (("reminders", "nav.reminders", "gear"),
+                                 ("more", "nav.more", "sliders"),
+                                 ("about", "nav.about", "info")):
+            it = _NavItem(wrap, icon, i18n.t(label),
+                          lambda k=key: self._show_page(k))
+            it.pack(fill="x", pady=2)
+            self.nav_items[key] = it
 
-        tk.Frame(self.win, bg=BORDER, height=1).pack(fill="x")
+    def _nav_active(self, key):
+        for k, it in self.nav_items.items():
+            it.set_active(k == key)
 
+    def _show_page(self, key):
+        self._nav_active(key)
+        for k, p in self.pages.items():
+            p.pack_forget()
+        self.pages[key].pack(fill="both", expand=True)
+
+    # ---------- 图标 ----------
+    def _card_icons(self):
+        """复用提示条的抠图素材，缩放成卡片图标。
+
+        PhotoImage 必须挂在实例上，否则函数返回后被 GC 回收，图标变空白。
+        """
+        from PIL import ImageTk
+        from .toast import _icon
+        self._card_icon_imgs = []
+        out = []
+        for kind in ("short", "long", "water", "custom"):
+            try:
+                photo = ImageTk.PhotoImage(_icon(kind, 38))
+                self._card_icon_imgs.append(photo)   # 保住引用
+                out.append(photo)
+            except Exception:
+                out.append(None)
+        return out
+
+    # ---------- 页面：提醒设置 ----------
+    def _build_page_reminders(self):
+        page = tk.Frame(self.content, bg=F.BG)
+        self.pages["reminders"] = page
+
+        imgs = self._card_icons()
+        c, body = F.make_card(page, i18n.t("card.rest"), i18n.t("card.rest.desc"),
+                              "#2563EB", icon_img=imgs[0])
+        self._toggle_top(c, self.short_en, "short")
+        row = tk.Frame(body, bg=F.SURFACE)
+        row.pack(anchor="w")
+        _lbl(row, i18n.t("set.interval")).pack(side="left", padx=(0, 12))
+        self.short_num = F.NumStepper(row, self.short_var, 1, 180,
+                                      suffix=i18n.t("set.minutes"))
+        self.short_num.on_disabled_click = lambda: self._hint_enable("short")
+        self.short_num.pack(side="left")
+
+        c, body = F.make_card(page, i18n.t("card.sport"), i18n.t("card.sport.desc"),
+                              "#F59E0B", icon_img=imgs[1])
+        self._toggle_top(c, self.long_en, "long")
+        row = tk.Frame(body, bg=F.SURFACE)
+        row.pack(anchor="w")
+        _lbl(row, i18n.t("set.interval")).pack(side="left", padx=(0, 12))
+        self.long_num = F.NumStepper(row, self.long_var, 2, 360,
+                                     suffix=i18n.t("set.minutes"))
+        self.long_num.on_disabled_click = lambda: self._hint_enable("long")
+        self.long_num.pack(side="left")
+        tk.Frame(row, bg="#E7EBF3", width=1, height=18).pack(
+            side="left", padx=18)
+        _lbl(row, i18n.t("set.activity")).pack(side="left", padx=(0, 12))
+        self.activity_num = F.NumStepper(row, self.activity_var, 1, 30,
+                                         suffix=i18n.t("set.minutes"))
+        self.activity_num.on_disabled_click = lambda: self._hint_enable("long")
+        self.activity_num.pack(side="left")
+
+        c, body = F.make_card(page, i18n.t("card.water"), i18n.t("card.water.desc"),
+                              "#38BDF8", icon_img=imgs[2])
+        self._toggle_top(c, self.water_en, "water")
+        row = tk.Frame(body, bg=F.SURFACE)
+        row.pack(anchor="w")
+        _lbl(row, i18n.t("set.interval")).pack(side="left", padx=(0, 12))
+        self.water_num = F.NumStepper(row, self.water_var, 15, 240,
+                                      suffix=i18n.t("set.minutes"))
+        self.water_num.on_disabled_click = lambda: self._hint_enable("water")
+        self.water_num.pack(side="left")
+
+        # 自定义提醒：自己写标题/内容，自己定间隔和提醒强度
+        c, body = F.make_card(page, i18n.t("card.custom"),
+                              i18n.t("card.custom.desc"), "#8B5CF6",
+                              icon_img=imgs[3])
+        self._toggle_top(c, self.custom_en, "custom")
+        row = tk.Frame(body, bg=F.SURFACE)
+        row.pack(anchor="w")
+        _lbl(row, i18n.t("set.custom_title")).pack(side="left", padx=(0, 10))
+        self.custom_title_field = F.TextField(
+            row, self.custom_title, width=150,
+            placeholder=i18n.t("set.custom_title_ph"))
+        self.custom_title_field.pack(side="left", padx=(0, 16))
+        _lbl(row, i18n.t("set.interval")).pack(side="left", padx=(0, 10))
+        self.custom_num = F.NumStepper(row, self.custom_var, 1, 720,
+                                       suffix=i18n.t("set.minutes"))
+        self.custom_num.pack(side="left", padx=(0, 16))
+        _lbl(row, i18n.t("set.custom_type")).pack(side="left", padx=(0, 10))
+        self.custom_type_pick = F.Dropdown(row, self.custom_type_var,
+                                           self._type_names, width=196)
+        self.custom_type_pick.pack(side="left")
+
+        row2 = tk.Frame(body, bg=F.SURFACE)
+        row2.pack(anchor="w", pady=(8, 0))
+        _lbl(row2, i18n.t("set.custom_body")).pack(side="left", padx=(0, 10))
+        self.custom_body_field = F.TextField(
+            row2, self.custom_body, width=548,
+            placeholder=i18n.t("set.custom_body_ph"))
+        self.custom_body_field.pack(side="left")
+
+        # 提醒没开就去点这些框：闪一下上面那个开关，并提示一句
+        for w in (self.custom_title_field, self.custom_num,
+                  self.custom_type_pick, self.custom_body_field):
+            w.on_disabled_click = lambda: self._hint_enable("custom")
+
+        # 高级设置：标题单独一行，下面三项分三列摊开，每列
+        # 「上面小标签、下面控件」，列间留竖线。之前全挤在一行，
+        # 标签长短不一、控件高低不齐，看着很堵。
+        c, body = F.make_card(page, i18n.t("set.advanced"), icon_name="sliders")
+        grid = tk.Frame(body, bg=F.SURFACE)
+        grid.pack(fill="x", pady=(2, 0))
+        # 三列等宽铺满整行，竖分割线落在 1/3、2/3 处，右边才不会空一大块
+        for _c in (0, 2, 4):
+            grid.columnconfigure(_c, weight=1, uniform="acol")
+
+        def _col(i, label, build):
+            cell = tk.Frame(grid, bg=F.SURFACE)
+            # 分隔线两侧各留 26px：之前只在左侧留了 24、右侧贴死，
+            # 看着「开关/下拉被线挤住」。现在两边对称，留白才均匀。
+            cell.grid(row=0, column=i * 2, sticky="nw",
+                      padx=(0 if i == 0 else 26, 0 if i == 2 else 26))
+            _lbl(cell, label, fg=F.MUTED, size=8).pack(anchor="w")
+            box = tk.Frame(cell, bg=F.SURFACE)
+            box.pack(anchor="w", pady=(8, 0))
+            build(box)
+            if i < 2:
+                tk.Frame(grid, bg="#E7EBF3", width=1).grid(
+                    row=0, column=i * 2 + 1, sticky="ns")
+
+        # 开关比输入框矮 8px，上下各补 4 —— 三列底边才在同一条线上
+        _col(0, i18n.t("set.autostart"),
+             lambda b: F.Toggle(b, self.autostart_var,
+                                on_change=self._on_autostart).pack(side="left",
+                                                                   pady=4))
+        _col(1, i18n.t("set.dnd_short"),
+             lambda b: F.Toggle(b, self.dnd_var).pack(side="left", pady=4))
+        _col(2, i18n.t("set.lang_label"),
+             lambda b: F.Dropdown(b, self.lang_var, self._lang_names,
+                                  width=142).pack(side="left"))
+
+        # 开关联动禁用
+        for en, nums in ((self.short_en, [self.short_num]),
+                         (self.long_en, [self.long_num, self.activity_num]),
+                         (self.water_en, [self.water_num]),
+                         (self.custom_en, [self.custom_num,
+                                           self.custom_title_field,
+                                           self.custom_body_field,
+                                           self.custom_type_pick])):
+            en.trace("w", lambda *a, n=nums, v=en: self._sync_enable(v, n))
+            self._sync_enable(en, nums)
+
+    def _redraw_status(self):
+        """状态胶囊：宽度跟着文字走，文字变了就重画。"""
+        c = self.status_canvas
+        h = 30
+        c.delete("all")
+        try:
+            f = tkfont.Font(root=self.win, font=F._font(9))
+            need = f.measure(self.status_text) + 54
+        except Exception:
+            need = 380
+        w = max(180, min(660, need))
+        if int(c.cget("height")) != h:
+            c.configure(height=h)
+        if int(c.cget("width")) != w:
+            c.configure(width=w)
+        img = F._rounded(w, h, h // 2, fill=F.ACCENT_L)
+        c._img = F.ImageTk.PhotoImage(img)
+        c.create_image(0, 0, anchor="nw", image=c._img)
+        c.create_oval(13, 11, 21, 19, fill="#22C55E", outline="")
+        c.create_text(30, h // 2, anchor="w", text=self.status_text,
+                      fill=F.ACCENT, font=F._font(9))
+
+    def _toggle_top(self, card, var, key=None):
+        """卡片右上角的开关 + 「已开启」小字。
+
+        key 用来登记这套开关，方便下面的输入框在被禁用时点上来
+        「闪一下这里」（见 _hint_enable）。
+        """
+        box = tk.Frame(card, bg=F.SURFACE)
+        box.place(relx=1.0, x=-22, y=18, anchor="ne")
+        tg = F.Toggle(box, var)
+        tg.pack(side="left")
+        lbl = tk.Label(box, text=i18n.t("set.enabled"), bg=F.SURFACE,
+                       fg=F.MUTED, font=F._font(8), cursor="hand2")
+        lbl.pack(side="left", padx=(8, 0))
+        # 点文字也能切换开关：小字单独点容易点不中
+        lbl.bind("<Button-1>", lambda e: var.set(not bool(var.get())))
+        if key:
+            self._toggles[key] = (var, tg, box)
+            var.trace("w", lambda *a, k=key: self._on_toggle_changed(k))
+        return tg, box
+
+    def _on_toggle_changed(self, key):
+        """开关被打开就把提示收掉，别让那句「先打开开关」一直挂着。"""
+        var = self._toggles[key][0]
+        if bool(var.get()) and key == self._hint_key:
+            self._hide_hint()
+
+    def _hint_enable(self, key):
+        """输入框禁用时被点：闪一下这张卡右上角的开关，并短暂弹一句提示。"""
+        item = self._toggles.get(key)
+        if item is None:
+            return
+        var, tg, box = item
+        if bool(var.get()):
+            return
+        self._hint_key = key
+        tg.flash(3)
+        self._show_hint(box, tg, i18n.t("set.enable_hint"))
+
+    def _show_hint(self, box, toggle, text):
+        """提示小字临时出现在开关左边（往左长，卡片右边缘不动）。"""
+        lbl = self._hint_labels.get(str(box))
+        if lbl is None or not lbl.winfo_exists():
+            lbl = tk.Label(box, text=text, bg=F.SURFACE, fg=F.ACCENT,
+                           font=F._font(8, True))
+            self._hint_labels[str(box)] = lbl
+        lbl.configure(text=text)
+        lbl.pack(side="left", padx=(0, 10), before=toggle)
+        if self._hint_job:
+            try:
+                self.win.after_cancel(self._hint_job)
+            except Exception:
+                pass
+        self._hint_job = self.win.after(2800, self._hide_hint)
+
+    def _hide_hint(self):
+        self._hint_job = None
+        self._hint_key = None
+        for lbl in self._hint_labels.values():
+            try:
+                lbl.pack_forget()
+            except Exception:
+                pass
+
+    def _on_autostart(self, on):
+        """开机自启要立刻写注册表；写失败就把开关拨回去，不能只改界面。"""
+        ok = winapi.set_autostart(on)
+        if not ok:
+            messagebox.showwarning(i18n.t("msg.title"),
+                                   i18n.t("info.autostart_fail_sub"),
+                                   parent=self.win)
+            self.autostart_var.set(not on)
+
+    def _sync_enable(self, var, widgets):
+        on = bool(var.get())
+        for w in widgets:
+            try:
+                if hasattr(w, "set_enabled"):
+                    w.set_enabled(on)
+                else:
+                    w.configure(state="normal" if on else "disabled")
+            except Exception:
+                pass
+
+    # ---------- 页面：更多设置 ----------
+    def _build_page_more(self):
+        page = tk.Frame(self.content, bg=F.BG)
+        self.pages["more"] = page
+
+        # ① 通知样式：原来单独占一页，并到这里省掉一个导航项
+        c, body = F.make_card(page, i18n.t("set.notify"), icon_name="bell")
+
+        _row(body, 0, i18n.t("set.duration"),
+             lambda b: F.NumStepper(b, self.toast_var, 3, 60,
+                                    suffix=i18n.t("set.seconds")).pack(side="left"))
+
+        choices = [(k, i18n.t("snd." + k)) for k in ("chime", "bell", "soft", "tick")]
+        names = [n for _k, n in choices]
+        self._sound_names = names
+        self._sound_keys = [k for k, _n in choices]
+        cur_key = self.cfg_in.get("sound_choice", "chime")
+        self.sound_choice.set(names[self._sound_keys.index(cur_key)]
+                              if cur_key in self._sound_keys else names[0])
+
+        def _sound_row(b):
+            F.Toggle(b, self.sound_var).pack(side="left", padx=(0, 16))
+            F.Dropdown(b, self.sound_choice, names, width=180).pack(side="left")
+
+        _row(body, 1, i18n.t("set.sound_enable"), _sound_row)
+
+        def _vol_row(b):
+            F.VolumeSlider(b, self.volume_var).pack(side="left")
+            pct = tk.Label(b, text=VOL_PCT.get(int(self.volume_var.get()), "70%"),
+                           bg=F.SURFACE, fg=F.MUTED, font=F._font(9), anchor="w",
+                           width=6)
+            pct.pack(side="left", padx=(10, 0))
+
+            def _sync(*_a):
+                pct.configure(text=VOL_PCT.get(int(self.volume_var.get()), "70%"))
+            self.volume_var.trace("w", _sync)
+
+        _row(body, 2, i18n.t("set.volume"), _vol_row)
+
+        _row(body, 3, i18n.t("set.hover_pause"),
+             lambda b: F.Toggle(b, self.hover_var).pack(side="left"))
+
+        self._pos_codes = ["topright", "bottomright", "custom"]
+        self._pos_names = [i18n.t("pos." + k) for k in self._pos_codes]
+        cur_pos = self.cfg_in.get("toast_position", "topright")
+        self.position_var.set(i18n.t("pos." + cur_pos)
+                              if cur_pos in self._pos_codes
+                              else self._pos_names[0])
+
+        def _pos_row(b):
+            F.Dropdown(b, self.position_var, self._pos_names,
+                       width=180).pack(side="left")
+            # 旁边放个预览：改完大小/位置马上能看到实际效果，不用等到点提醒
+            F.Button(b, i18n.t("btn.preview"), self._preview_toast,
+                     height=F.FIELD_H, width=72).pack(side="left", padx=(12, 0))
+
+        _row(body, 4, i18n.t("set.position"), _pos_row)
+
+        # ② 生效时段 + 工作日 + 免打扰 + 空闲检测：合成一张卡，
+        #    省掉一张只放星期的卡，避免卡片过多显得碎
+        c, body = F.make_card(page, i18n.t("set.active_dnd"), icon_name="sun")
+
+        def _period(b):
+            F.TimeField(b, self.start_var).pack(side="left")
+            tk.Label(b, text="—", bg=F.SURFACE, fg=F.MUTED,
+                     font=F._font(9)).pack(side="left", padx=10)
+            F.TimeField(b, self.end_var).pack(side="left")
+
+        _row(body, 0, i18n.t("set.period_label"), _period)
+
+        _row(body, 1, i18n.t("set.workdays"),
+             lambda b: F.WeekPicker(b, self.day_vars, width=336).pack(side="left"))
+
+        def _mk_dnd(en_var, s_var, e_var):
+            def build(b):
+                F.Toggle(b, en_var).pack(side="left", padx=(0, 16))
+                F.TimeField(b, s_var).pack(side="left")
+                tk.Label(b, text="—", bg=F.SURFACE, fg=F.MUTED,
+                         font=F._font(9)).pack(side="left", padx=10)
+                F.TimeField(b, e_var).pack(side="left")
+            return build
+
+        _row(body, 2, i18n.t("set.lunch_dnd"), _mk_dnd(self.lunch_en,
+                                                      self.lunch_s, self.lunch_e))
+        _row(body, 3, i18n.t("set.night_dnd"), _mk_dnd(self.night_en,
+                                                      self.night_s, self.night_e))
+
+        def _idle(b):
+            F.NumStepper(b, self.idle_var, 1, 120,
+                         suffix=i18n.t("set.minutes")).pack(side="left")
+            tk.Label(b, text=i18n.t("set.idle_detect_desc"), bg=F.SURFACE,
+                     fg=F.MUTED, font=F._font(8)).pack(side="left", padx=(12, 0))
+
+        _row(body, 4, i18n.t("set.idle_detect"), _idle)
+
+        # ③ 其他：配置文件夹从托盘菜单挪到这里。做成一条紧凑的行，
+        #    不单独开一张大卡，避免这页多出一整块高。
+        c, body = F.make_card(page, "")
+        row = tk.Frame(body, bg=F.SURFACE)
+        row.pack(fill="x")
+        ic = F._line_icon("folder", 18, F.MUTED)
+        tk.Label(row, image=ic, bg=F.SURFACE, bd=0).pack(side="left",
+                                                         padx=(0, 12))
+        texts = tk.Frame(row, bg=F.SURFACE)
+        texts.pack(side="left")
+        tk.Label(texts, text=i18n.t("set.config_folder"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(9), anchor="w").pack(anchor="w")
+        tk.Label(texts, text=i18n.t("set.config_folder_desc"), bg=F.SURFACE,
+                 fg=F.MUTED, font=F._font(8), anchor="w").pack(anchor="w",
+                                                              pady=(2, 0))
+        F.Button(row, i18n.t("btn.open"), self._open_config,
+                 height=F.FIELD_H, width=78).pack(side="right")
+
+    def _preview_toast(self):
+        """按当前界面上的设置弹一条示例提醒，马上能看到大小、按钮和位置。"""
+        try:
+            F.commit_all_editors()
+        except Exception:
+            pass
+        if self._preview is not None:
+            try:
+                self._preview.destroy()
+            except Exception:
+                pass
+            self._preview = None
+        try:
+            from .toast import Toast
+            secs = max(3, int(self.toast_var.get()))
+            self._preview = Toast(
+                self.win, i18n.t("app.short_title"), i18n.t("app.short_sub"),
+                "short", float(secs), None,
+                position=self._selected_pos(), hover_pause=False,
+                pos_xy=(self.cfg_in.get("toast_x", -1),
+                        self.cfg_in.get("toast_y", -1)))
+        except Exception:
+            self._preview = None
+
+    def _open_config(self):
+        if self.on_open_config:
+            try:
+                self.on_open_config()
+            except Exception:
+                pass
+
+    # ---------- 页面：关于 ----------
+    def _build_page_about(self):
+        page = tk.Frame(self.content, bg=F.BG)
+        self.pages["about"] = page
+        # 不传标题：下面大图标 + 名称已经说明了，再挂一个卡片标题会重复
+        c, body = F.make_card(page, "")
+
+        head = tk.Frame(body, bg=F.SURFACE)
+        head.pack(fill="x")
+        badge = tk.Canvas(head, width=72, height=72, bg=F.SURFACE,
+                          highlightthickness=0, bd=0)
+        badge.pack(side="left", padx=(0, 22))
+        try:
+            from PIL import Image as _Image, ImageTk as _ITK
+            from .icon import ico_path
+            im = _Image.open(ico_path()).convert("RGBA").resize(
+                (72, 72), _Image.LANCZOS)
+            self._about_icon = _ITK.PhotoImage(im)
+            badge.create_image(0, 0, anchor="nw", image=self._about_icon)
+        except Exception:
+            badge.create_text(36, 36, text="健", fill=F.ACCENT,
+                              font=F._font(24, True))
+        info = tk.Frame(head, bg=F.SURFACE)
+        info.pack(side="left", fill="x", expand=True, pady=4)
+        tk.Label(info, text=i18n.t("about.name"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(17, True), anchor="w").pack(anchor="w")
+        tk.Label(info, text=i18n.t("about.version", __version__), bg=F.SURFACE,
+                 fg=F.MUTED, font=F._font(9), anchor="w").pack(anchor="w",
+                                                               pady=(6, 0))
+
+        tk.Frame(body, bg=F.BORDER, height=1).pack(fill="x", pady=(20, 16))
+        tk.Label(body, text=i18n.t("about.desc"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(9), justify="left", anchor="w").pack(anchor="w")
+
+        # 一句关心的话：关于页不该只是版本号
+        tk.Frame(body, bg=F.BORDER, height=1).pack(fill="x", pady=(16, 14))
+        care = tk.Label(body, text=i18n.t("about.care"), bg=F.SURFACE,
+                        fg="#334155", font=F._font(9), justify="left",
+                        anchor="w", wraplength=560)
+        care.pack(anchor="w")
+
+        tk.Frame(body, bg=F.BORDER, height=1).pack(fill="x", pady=(16, 14))
+        # 链接区：图标、标签、链接、版权左端全部对齐同一条竖线
+        r = tk.Frame(body, bg=F.SURFACE)
+        r.pack(anchor="w", fill="x")
+        ic = F._line_icon("info", 16, F.MUTED)
+        tk.Label(r, image=ic, bg=F.SURFACE, bd=0).pack(side="left", padx=(0, 10))
+        tk.Label(r, text=i18n.t("about.repo"), bg=F.SURFACE, fg=F.MUTED,
+                 font=F._font(8), anchor="w").pack(side="left")
+        link = tk.Label(body, text="github.com/anranshiguang/health-reminder ↗",
+                        bg=F.SURFACE, fg=F.ACCENT, cursor="hand2",
+                        font=F._font(9, True))
+        link.pack(anchor="w", pady=(6, 0), padx=(26, 0))
+        link.bind("<Button-1>", lambda e: self._open_repo())
+        tk.Label(body, text="MIT License · © 2026", bg=F.SURFACE, fg=F.MUTED,
+                 font=F._font(8), anchor="w").pack(anchor="w", pady=(16, 0),
+                                                   padx=(26, 0))
+
+    def _open_repo(self):
+        import webbrowser
+        try:
+            webbrowser.open("https://github.com/anranshiguang/health-reminder")
+        except Exception:
+            pass
+
+    # ---------- 底部 ----------
     def _build_footer(self):
-        tk.Frame(self.win, bg=BORDER, height=1).pack(fill="x")
-        foot = tk.Frame(self.win, bg=CARD, padx=16, pady=12)
+        bar = tk.Frame(self.win, bg=F.SURFACE)
+        bar.pack(side="bottom", fill="x")
+        tk.Frame(bar, bg=F.BORDER, height=1).pack(side="top", fill="x")
+        foot = tk.Frame(bar, bg=F.SURFACE, padx=22, pady=12)
         foot.pack(fill="x")
-        _btn(foot, i18n.t("btn.save"), self._save, primary=True).pack(side="right")
-        _btn(foot, i18n.t("btn.cancel"), self.close).pack(side="right", padx=(0, 8))
-        _btn(foot, i18n.t("btn.reset"), self._reset).pack(side="left")
+        F.Button(foot, i18n.t("btn.reset"), self._reset).pack(side="left")
+        F.Button(foot, i18n.t("btn.save"), self._save,
+                 primary=True, width=104).pack(side="right")
+        F.Button(foot, i18n.t("btn.cancel"), self.close).pack(
+            side="right", padx=(0, 10))
 
     def _center(self):
         self.win.update_idletasks()
-        w = max(WIN_W, self.win.winfo_reqwidth())
-        h = self.win.winfo_reqheight()
+        w, h = self.win_w, self.win_h
         sw = self.win.winfo_screenwidth()
         sh = self.win.winfo_screenheight()
-        self.win.geometry("%dx%d+%d+%d" % (w, h,
-                                           max(0, (sw - w) // 2),
-                                           max(0, (sh - h) // 3)))
+        # 屏幕实在太矮（1080p + 150%）时优先保证能看到，不硬撑出屏幕外
+        h = min(h, max(560, sh - 80))
+        self.win.geometry("%dx%d+%d+%d" % (w, h, max(0, (sw - w) // 2),
+                                           max(0, (sh - h) // 2 - 10)))
         self.win.lift()
         self.win.attributes("-topmost", True)
         self.win.after(400, self._safe_topmost_off)
@@ -618,7 +773,10 @@ class SettingsWindow(object):
     def _tick_status(self):
         if self.get_status:
             try:
-                self.status_var.set(self.get_status())
+                text = self.get_status()
+                if text != self.status_text:
+                    self.status_text = text
+                    self._redraw_status()
             except Exception:
                 pass
         try:
@@ -628,53 +786,86 @@ class SettingsWindow(object):
 
     # ---------- 动作 ----------
     def _reset(self):
+        if not messagebox.askyesno(i18n.t("msg.title"), i18n.t("msg.reset_confirm"),
+                                   parent=self.win):
+            return
         d = config.DEFAULTS
-        self.short_var.set(d["short_min"])
-        self.long_var.set(d["long_min"])
-        self.water_var.set(d["water_enabled"])
-        self.water_min_var.set(d["water_min"])
-        self.toast_var.set(d["toast_seconds"])
-        self.sound_var.set(d["sound"])
-        self.start_var.set(d["active_start"])
-        self.end_var.set(d["active_end"])
+        self.short_var.set(d["short_min"]); self.long_var.set(d["long_min"])
+        self.short_en.set(d["short_enabled"]); self.long_en.set(d["long_enabled"])
+        self.water_en.set(d["water_enabled"]); self.water_var.set(d["water_min"])
+        self.custom_en.set(d["custom_enabled"]); self.custom_var.set(d["custom_min"])
+        self.custom_title.set(d["custom_title"]); self.custom_body.set(d["custom_body"])
+        self.custom_type_var.set(self._type_names[self._type_codes.index(d["custom_type"])])
+        self.activity_var.set(d["activity_min"])
+        self.toast_var.set(d["toast_seconds"]); self.sound_var.set(d["sound"])
+        self.sound_choice.set(i18n.t("snd." + d["sound_choice"]))
+        self.volume_var.set(d["volume_level"]); self.hover_var.set(d["hover_pause"])
+        self.position_var.set(i18n.t("pos." + d["toast_position"]))
+        self.start_var.set(d["active_start"]); self.end_var.set(d["active_end"])
+        self.lunch_en.set(d["lunch_enabled"])
+        self.lunch_s.set(d["lunch_start"]); self.lunch_e.set(d["lunch_end"])
+        self.night_en.set(d["night_enabled"])
+        self.night_s.set(d["night_start"]); self.night_e.set(d["night_end"])
         for k, v in self.day_vars.items():
             v.set(k in d["workdays"])
-        self.lunch_var.set(d["lunch_enabled"])
-        self.lunch_s_var.set(d["lunch_start"])
-        self.lunch_e_var.set(d["lunch_end"])
         self.idle_var.set(d["idle_minutes"])
+        self.autostart_var.set(winapi.autostart_enabled())
         self.dnd_var.set(d["respect_dnd"])
         self.lang_var.set(self._lang_names[0])
 
     def _save(self):
-        def num(var, lo, hi, name):
+        # 还有开着的输入框先提交：用户点了保存，刚敲的数字不能丢
+        F.commit_all_editors()
+
+        def num(var, lo, hi, key):
             try:
                 v = int(var.get())
             except Exception:
-                raise ValueError(i18n.t("msg.num", name))
+                raise ValueError(i18n.t("msg.num", i18n.t("field." + key)))
             if not (lo <= v <= hi):
-                raise ValueError(i18n.t("msg.range", name, lo, hi))
+                raise ValueError(i18n.t("msg.range", i18n.t("field." + key), lo, hi))
             return v
 
         try:
-            cfg = {
-                "short_min": num(self.short_var, 1, 180, i18n.t("field.short")),
-                "long_min": num(self.long_var, 2, 360, i18n.t("field.long")),
-                "water_enabled": bool(self.water_var.get()),
-                "water_min": num(self.water_min_var, 15, 240, i18n.t("field.water")),
-                "toast_seconds": num(self.toast_var, 3, 60, i18n.t("field.toast")),
+            sound_choice = (self._sound_keys[self._sound_names.index(self.sound_choice.get())]
+                            if self.sound_choice.get() in self._sound_names else "chime")
+            pos = self._selected_pos()
+            # 从原配置起手再覆盖界面上的字段：界面管不到的键（自定义位置
+            # 的 toast_x / toast_y）才不会被这次保存抹掉
+            cfg = dict(self.cfg_in)
+            cfg.update({
+                "short_min": num(self.short_var, 1, 180, "short"),
+                "long_min": num(self.long_var, 2, 360, "long"),
+                "short_enabled": bool(self.short_en.get()),
+                "long_enabled": bool(self.long_en.get()),
+                "water_enabled": bool(self.water_en.get()),
+                "water_min": num(self.water_var, 15, 240, "water"),
+                "custom_enabled": bool(self.custom_en.get()),
+                "custom_min": num(self.custom_var, 1, 720, "custom"),
+                "custom_title": self.custom_title.get().strip(),
+                "custom_body": self.custom_body.get().strip(),
+                "custom_type": self._selected_type(),
+                "activity_min": num(self.activity_var, 1, 30, "toast"),
+                "toast_seconds": num(self.toast_var, 3, 60, "toast"),
                 "sound": bool(self.sound_var.get()),
+                "sound_choice": sound_choice,
+                "volume_level": int(self.volume_var.get()),
+                "hover_pause": bool(self.hover_var.get()),
+                "toast_position": pos,
                 "workdays": sorted([d for d, v in self.day_vars.items() if v.get()]),
                 "active_start": self.start_var.get().strip(),
                 "active_end": self.end_var.get().strip(),
-                "lunch_enabled": bool(self.lunch_var.get()),
-                "lunch_start": self.lunch_s_var.get().strip(),
-                "lunch_end": self.lunch_e_var.get().strip(),
-                "idle_minutes": num(self.idle_var, 1, 120, i18n.t("field.idle")),
+                "lunch_enabled": bool(self.lunch_en.get()),
+                "lunch_start": self.lunch_s.get().strip(),
+                "lunch_end": self.lunch_e.get().strip(),
+                "night_enabled": bool(self.night_en.get()),
+                "night_start": self.night_s.get().strip(),
+                "night_end": self.night_e.get().strip(),
+                "idle_minutes": num(self.idle_var, 1, 120, "idle"),
                 "respect_dnd": bool(self.dnd_var.get()),
                 "language": self._selected_lang(),
                 "first_run_done": True,
-            }
+            })
         except (ValueError, tk.TclError) as e:
             messagebox.showwarning(i18n.t("msg.title"), str(e), parent=self.win)
             return
@@ -683,13 +874,15 @@ class SettingsWindow(object):
             messagebox.showwarning(i18n.t("msg.title"), i18n.t("msg.no_workday"),
                                    parent=self.win)
             return
-        for key, label in (("active_start", i18n.t("field.active_start")),
-                           ("active_end", i18n.t("field.active_end")),
-                           ("lunch_start", i18n.t("field.lunch_start")),
-                           ("lunch_end", i18n.t("field.lunch_end"))):
+        for key, label in (("active_start", "field.active_start"),
+                           ("active_end", "field.active_end"),
+                           ("lunch_start", "field.lunch_start"),
+                           ("lunch_end", "field.lunch_end"),
+                           ("night_start", "field.lunch_start"),
+                           ("night_end", "field.lunch_end")):
             if not config.is_hhmm(cfg[key]):
-                messagebox.showwarning(i18n.t("msg.title"), i18n.t("msg.hhmm", label),
-                                       parent=self.win)
+                messagebox.showwarning(i18n.t("msg.title"),
+                                       i18n.t("msg.hhmm", i18n.t(label)), parent=self.win)
                 return
         if config.to_minutes(cfg["active_start"]) == config.to_minutes(cfg["active_end"]):
             messagebox.showwarning(i18n.t("msg.title"), i18n.t("msg.same_time"),
@@ -705,7 +898,14 @@ class SettingsWindow(object):
             self.on_save(cfg)
         except Exception:
             pass
-        self.close()
+        self._flash_saved()
+
+    def _flash_saved(self):
+        """轻量级保存反馈：底部短暂显示绿色提示。"""
+        lbl = tk.Label(self.win, text="✓ " + i18n.t("msg.saved"), bg="#DCFCE7",
+                       fg="#166534", font=F._font(9), padx=12, pady=5)
+        lbl.place(relx=1.0, rely=1.0, x=-22, y=-66, anchor="se")
+        self.win.after(1800, lambda: lbl.destroy())
 
     def _selected_lang(self):
         name = self.lang_var.get()
@@ -714,6 +914,21 @@ class SettingsWindow(object):
         except ValueError:
             return "auto"
 
+    def _selected_pos(self):
+        """下拉里显示的是翻译后的名字，这里换回内部代码。"""
+        name = self.position_var.get()
+        for code in ("topright", "bottomright", "custom"):
+            if i18n.t("pos." + code) == name:
+                return code
+        return "topright"
+
+    def _selected_type(self):
+        name = self.custom_type_var.get()
+        try:
+            return self._type_codes[self._type_names.index(name)]
+        except ValueError:
+            return "normal"
+
     def close(self):
         if self._status_job:
             try:
@@ -721,6 +936,18 @@ class SettingsWindow(object):
             except Exception:
                 pass
             self._status_job = None
+        if self._hint_job:
+            try:
+                self.win.after_cancel(self._hint_job)
+            except Exception:
+                pass
+            self._hint_job = None
+        if self._preview is not None:
+            try:
+                self._preview.destroy()
+            except Exception:
+                pass
+            self._preview = None
         try:
             self.win.destroy()
         except Exception:
@@ -735,47 +962,88 @@ class SettingsWindow(object):
 class AboutWindow(object):
     def __init__(self, root, on_close=None, on_open_config=None, on_quit=None):
         _prep_font()
-        _style()
         self.on_close = on_close
         self.win = tk.Toplevel(root)
         self.win.title(i18n.t("about.title"))
+        self.win.configure(bg=F.BG)
         self.win.resizable(False, False)
-        self.win.configure(bg=BG)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
         _set_icon(self.win)
 
-        card = tk.Frame(self.win, bg=CARD, highlightbackground=BORDER,
-                        highlightthickness=1)
+        card = tk.Frame(self.win, bg=F.SURFACE)
         card.pack(fill="both", expand=True, padx=16, pady=16)
-        body = tk.Frame(card, bg=CARD, padx=18, pady=16)
-        body.pack(fill="both", expand=True)
+        inner = tk.Frame(card, bg=F.SURFACE, padx=30, pady=26)
+        inner.pack(fill="both", expand=True)
 
-        _text(body, i18n.t("about.name"), TITLE, 13, True).pack(anchor="w")
-        _text(body, i18n.t("about.version", __version__), MUTED, 8).pack(
-            anchor="w", pady=(3, 11))
-        _text(body, i18n.t("about.desc"), TEXT, 9).pack(anchor="w")
+        # 头部：大图标 + 竖分割线 + 名称/版本/介绍，层级向参考图靠齐
+        head = tk.Frame(inner, bg=F.SURFACE)
+        head.pack(anchor="w")
+        badge = tk.Canvas(head, width=96, height=96, bg=F.SURFACE,
+                          highlightthickness=0, bd=0)
+        badge.pack(side="left", padx=(0, 24))
+        try:
+            from PIL import Image as _Image, ImageTk as _ITK
+            from .icon import ico_path
+            im = _Image.open(ico_path()).convert("RGBA").resize(
+                (96, 96), _Image.LANCZOS)
+            self._icon = _ITK.PhotoImage(im)
+            badge.create_image(0, 0, anchor="nw", image=self._icon)
+        except Exception:
+            badge.create_rectangle(2, 2, 94, 94, fill=F.ACCENT, outline="")
+            badge.create_text(48, 48, text="健", fill="#FFFFFF",
+                              font=F._font(30, True))
+        tk.Frame(head, bg=F.BORDER, width=1, height=92).pack(
+            side="left", padx=(0, 24))
+        texts = tk.Frame(head, bg=F.SURFACE)
+        texts.pack(side="left", anchor="n")
+        tk.Label(texts, text=i18n.t("about.name"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(19, True)).pack(anchor="w", pady=(4, 0))
+        tk.Label(texts, text=i18n.t("about.version", __version__), bg=F.SURFACE,
+                 fg=F.MUTED, font=F._font(9)).pack(anchor="w", pady=(8, 0))
+        tk.Label(texts, text=i18n.t("about.desc"), bg=F.SURFACE, fg=F.TEXT,
+                 font=F._font(9), justify="left", anchor="w").pack(
+                     anchor="w", pady=(18, 0))
 
-        tk.Frame(body, bg=BORDER, height=1).pack(fill="x", pady=13)
-
-        _text(body, i18n.t("about.repo"), MUTED, 8).pack(anchor="w")
-        link = tk.Label(body, text="github.com/anranshiguang/health-reminder",
-                        bg=CARD, fg=ACCENT, cursor="hand2",
-                        font=(i18n.font(), 9, "underline"))
-        link.pack(anchor="w", pady=(3, 2))
+        tk.Frame(inner, bg=F.BORDER, height=1).pack(fill="x", pady=(24, 16))
+        r = tk.Frame(inner, bg=F.SURFACE)
+        r.pack(anchor="w")
+        ic = F._line_icon("info", 16, F.MUTED)
+        tk.Label(r, image=ic, bg=F.SURFACE, bd=0).pack(side="left", padx=(0, 10))
+        tk.Label(r, text=i18n.t("about.repo"), bg=F.SURFACE, fg=F.MUTED,
+                 font=F._font(8)).pack(side="left")
+        r2 = tk.Frame(inner, bg=F.SURFACE)
+        r2.pack(anchor="w", pady=(4, 0), padx=(26, 0))
+        link = tk.Label(r2, text="github.com/anranshiguang/health-reminder ↗",
+                        bg=F.SURFACE, fg=F.ACCENT, cursor="hand2",
+                        font=F._font(9, True))
+        link.pack(anchor="w")
         link.bind("<Button-1>", lambda e: self._open_repo())
-        _text(body, "MIT License · © 2026", MUTED, 8).pack(anchor="w", pady=(7, 0))
+        r3 = tk.Frame(inner, bg=F.SURFACE)
+        r3.pack(anchor="w", pady=(14, 0), padx=(26, 0))
+        tk.Label(r3, text="MIT License · © 2026", bg=F.SURFACE, fg=F.MUTED,
+                 font=F._font(8)).pack(side="left")
 
-        tk.Frame(self.win, bg=BORDER, height=1).pack(fill="x")
-        foot = tk.Frame(self.win, bg=CARD, padx=16, pady=12)
+        bar = tk.Frame(self.win, bg=F.SURFACE)
+        bar.pack(side="bottom", fill="x")
+        tk.Frame(bar, bg=F.BORDER, height=1).pack(side="top", fill="x")
+        foot = tk.Frame(bar, bg=F.SURFACE, padx=22, pady=12)
         foot.pack(fill="x")
         if on_quit:
-            _btn(foot, i18n.t("btn.quit"), on_quit).pack(side="left")
+            F.Button(foot, i18n.t("btn.quit"), on_quit,
+                     icon="logout").pack(side="left")
         if on_open_config:
-            _btn(foot, i18n.t("btn.config_folder"),
-                 on_open_config).pack(side="left", padx=(8, 0))
-        _btn(foot, i18n.t("btn.close"), self.close, primary=True).pack(side="right")
+            F.Button(foot, i18n.t("btn.config_folder"), on_open_config,
+                     icon="folder").pack(side="left", padx=(10, 0))
+        F.Button(foot, i18n.t("btn.close"), self.close,
+                 primary=True, width=104).pack(side="right")
 
-        self._center()
+        self.win.update_idletasks()
+        w = max(620, self.win.winfo_reqwidth())
+        h = self.win.winfo_reqheight()
+        sw = self.win.winfo_screenwidth(); sh = self.win.winfo_screenheight()
+        self.win.geometry("%dx%d+%d+%d" % (w, h, (sw - w) // 2, (sh - h) // 3))
+        self.win.lift()
+        self.win.focus_force()
 
     def _open_repo(self):
         import webbrowser
@@ -783,18 +1051,6 @@ class AboutWindow(object):
             webbrowser.open("https://github.com/anranshiguang/health-reminder")
         except Exception:
             pass
-
-    def _center(self):
-        self.win.update_idletasks()
-        w = max(380, self.win.winfo_reqwidth())
-        h = self.win.winfo_reqheight()
-        sw = self.win.winfo_screenwidth()
-        sh = self.win.winfo_screenheight()
-        self.win.geometry("%dx%d+%d+%d" % (w, h,
-                                           max(0, (sw - w) // 2),
-                                           max(0, (sh - h) // 3)))
-        self.win.lift()
-        self.win.focus_force()
 
     def close(self):
         try:
@@ -808,8 +1064,10 @@ class AboutWindow(object):
                 pass
 
 
-def open_window(root, cfg, on_save, get_status=None, on_close=None):
-    return SettingsWindow(root, cfg, on_save, get_status, on_close)
+def open_window(root, cfg, on_save, get_status=None, on_close=None,
+                on_open_config=None):
+    return SettingsWindow(root, cfg, on_save, get_status, on_close,
+                          on_open_config)
 
 
 def open_about(root, on_close=None, on_open_config=None, on_quit=None):

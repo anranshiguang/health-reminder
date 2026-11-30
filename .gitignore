@@ -23,6 +23,9 @@ health_reminder.log.1
 # ---- 开发期截图 ----
 shot*.png
 /tmp_*
+# 调试截图只留在本地；docs/images/ 是 README 配图，照常入库
+docs/*.png
+dev/*.png
 
 # ---- 编辑器 / 系统 ----
 .vscode/

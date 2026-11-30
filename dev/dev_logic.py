@@ -1,6 +1,10 @@
 # -*- coding: utf-8 -*-
 """用假时钟跑 1 小时，验证 10/30 分钟的触发节奏。"""
+import os
+import sys
 import time as real_time
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import hr.app as appmod
 from hr import winapi

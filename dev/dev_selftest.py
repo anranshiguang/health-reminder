@@ -169,7 +169,7 @@ check("short_min 拉回范围内", c["short_min"] == 1, c["short_min"])
 check("long_min 变成 short 的整数倍", c["long_min"] % c["short_min"] == 0, c["long_min"])
 check("toast_seconds 被夹住", c["toast_seconds"] == 60, c["toast_seconds"])
 check("非法 workdays 回落默认", c["workdays"] == [1, 2, 3, 4, 5], c["workdays"])
-check("非法时间回落默认", c["active_start"] == "09:00", c["active_start"])
+check("非法时间回落默认", c["active_start"] == config.DEFAULTS["active_start"], c["active_start"])
 check("字符串 false 解析成 False", c["sound"] is False, c["sound"])
 check("老配置缺新字段也能补上", c["respect_dnd"] is False, c.get("respect_dnd"))
 
@@ -234,21 +234,21 @@ def _na_min(y, mo, d, h, mi):
 sh = _Shell()
 check("周一 10:00 在时段内 -> 0", _na_min(2026, 11, 30, 10, 0) == 0,
       sh._next_active(_epoch(2026, 11, 30, 10, 0)))
-check("周一 08:30 -> 还有 30 分", _na_min(2026, 11, 30, 8, 30) == 30,
-      sh._next_active(_epoch(2026, 11, 30, 8, 30)))
-check("周日 16:43 -> 明天 09:00 共 977 分", _na_min(2026, 11, 29, 16, 43) == 977,
+check("周一 07:30 -> 还有 30 分", _na_min(2026, 11, 30, 7, 30) == 30,
+      sh._next_active(_epoch(2026, 11, 30, 7, 30)))
+check("周日 16:43 -> 明天 08:00 共 917 分", _na_min(2026, 11, 29, 16, 43) == 917,
       sh._next_active(_epoch(2026, 11, 29, 16, 43)))
-check("周五 19:00 -> 周一 09:00 共 3720 分", _na_min(2026, 12, 4, 19, 0) == 3720,
-      sh._next_active(_epoch(2026, 12, 4, 19, 0)))
-check("周日算出的时间点标签 = 明天 09:00",
-      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 29, 16, 43)) == "明天 09:00",
-      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 29, 16, 43)))
-check("周五算出的时间点标签 = 周一 09:00",
-      sh._when_label(_epoch(2026, 12, 7, 9, 0), _epoch(2026, 12, 4, 19, 0)) == "周一 09:00",
-      sh._when_label(_epoch(2026, 12, 7, 9, 0), _epoch(2026, 12, 4, 19, 0)))
-check("当天算出的时间点标签 = 今天 09:00",
-      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 30, 8, 30)) == "今天 09:00",
-      sh._when_label(_epoch(2026, 11, 30, 9, 0), _epoch(2026, 11, 30, 8, 30)))
+check("周五 23:00 -> 周一 08:00 共 3420 分", _na_min(2026, 12, 4, 23, 0) == 3420,
+      sh._next_active(_epoch(2026, 12, 4, 23, 0)))
+check("周日算出的时间点标签 = 明天 08:00",
+      sh._when_label(_epoch(2026, 11, 30, 8, 0), _epoch(2026, 11, 29, 16, 43)) == "明天 08:00",
+      sh._when_label(_epoch(2026, 11, 30, 8, 0), _epoch(2026, 11, 29, 16, 43)))
+check("周五算出的时间点标签 = 周一 08:00",
+      sh._when_label(_epoch(2026, 12, 7, 8, 0), _epoch(2026, 12, 4, 23, 0)) == "周一 08:00",
+      sh._when_label(_epoch(2026, 12, 7, 8, 0), _epoch(2026, 12, 4, 23, 0)))
+check("当天算出的时间点标签 = 今天 08:00",
+      sh._when_label(_epoch(2026, 11, 30, 8, 0), _epoch(2026, 11, 30, 7, 30)) == "今天 08:00",
+      sh._when_label(_epoch(2026, 11, 30, 8, 0), _epoch(2026, 11, 30, 7, 30)))
 
 print("[13] 喝水提醒")
 class _WaterShell(object):
@@ -280,3 +280,44 @@ w.cfg["water_enabled"] = False
 w.water_counter = 120 * 60
 w._check_water(START)
 check("关掉喝水提醒后不弹", w.fired == 1, w.fired)
+
+print("[14] 自定义提醒")
+class _CustomShell(object):
+    cfg = _cfgmod.sanitize({})
+    custom_counter = 0.0
+    last_fire = 0.0
+    fired = []
+    _check_custom = _app.App._check_custom
+
+    def _fire_custom(self):
+        self.fired.append(1)
+
+
+cu = _CustomShell()
+cu.cfg["custom_enabled"] = False
+cu.custom_counter = 99999
+cu._check_custom(START)
+check("关掉自定义提醒后不弹", len(cu.fired) == 0, len(cu.fired))
+cu.cfg["custom_enabled"] = True
+cu.cfg["custom_min"] = 45
+cu.custom_counter = 45 * 60 - 1
+cu._check_custom(START)
+check("44 分 59 秒不弹", len(cu.fired) == 0, len(cu.fired))
+cu.custom_counter = 45 * 60
+cu._check_custom(START)
+check("满 45 分弹一次", len(cu.fired) == 1, len(cu.fired))
+check("弹完计数器归零", cu.custom_counter == 0.0, cu.custom_counter)
+check("默认是普通提醒", _cfgmod.DEFAULTS["custom_type"] == "normal")
+check("非法类型回落 normal",
+      _cfgmod.sanitize({"custom_type": "x"})["custom_type"] == "normal")
+check("标题超长会被截断",
+      len(_cfgmod.sanitize({"custom_title": "长" * 80})["custom_title"]) == 40)
+check("间隔越界会被纠正",
+      _cfgmod.sanitize({"custom_min": 9999})["custom_min"] == 720,
+      _cfgmod.sanitize({"custom_min": 9999})["custom_min"])
+
+print("")
+if FAILED:
+    print("失败 %d 项：%s" % (len(FAILED), FAILED))
+    sys.exit(1)
+print("全部通过")
