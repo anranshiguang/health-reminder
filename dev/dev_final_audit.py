@@ -212,6 +212,8 @@ check("assets 里的图标资源都在版本库",
            "toast_water.png", "toast_book.png")))
 leak = []
 for f in tracked:
+    if f.endswith("dev_final_audit.py"):
+        continue        # 这个脚本自己就写着这些关键字，扫自己必然误报
     if not re.search(r"\.(py|md|txt|nsi|ico|png|json|yml|yaml|gitignore)$", f):
         continue
     try:
