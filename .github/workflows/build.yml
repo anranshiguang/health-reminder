@@ -85,6 +85,7 @@ jobs:
           Copy-Item README-EN.txt "build\dist\健康提醒\README-EN.txt"
           Remove-Item "build\dist\健康提醒\config.json" -ErrorAction SilentlyContinue
           Remove-Item "build\dist\健康提醒\health_reminder.log" -ErrorAction SilentlyContinue
+          New-Item -ItemType Directory -Force -Path "dist" | Out-Null
           Compress-Archive -Path "build\dist\健康提醒" -DestinationPath "dist\HealthReminder-$ver-portable.zip" -Force
           Write-Host "portable zip: $ver"
 
