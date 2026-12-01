@@ -88,7 +88,9 @@ jobs:
           if (-not (Test-Path $makensis)) {
             choco install nsis -y --no-progress
           }
-          & $makensis /V2 installer\installer.nsi
+          # /INPUTCHARSET UTF8：英文系统 runner 的默认代码页是 cp1252，
+          # 不指定的话脚本里的中文路径会被读成 ????，File 就找不到源目录。
+          & $makensis /V2 /INPUTCHARSET UTF8 installer\installer.nsi
           if ($LASTEXITCODE -ne 0) { throw "NSIS 编译失败" }
 
       - name: 上传绿色版
