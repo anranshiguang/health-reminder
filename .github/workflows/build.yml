@@ -61,10 +61,17 @@ jobs:
 
       - name: PyInstaller 打包
         run: |
+          # 参数必须和 build.bat 保持一致：assets 里 6 个文件一个都不能少，
+          # 少一个 toast_*.png 运行时就会缺图；产物目录也要对齐 installer.nsi 的 ..\build\dist。
           python -m PyInstaller --noconfirm --clean --windowed --name 健康提醒 `
             --icon assets/icon.ico `
             --add-data "assets/icon.ico;assets" `
             --add-data "assets/icon_mask.png;assets" `
+            --add-data "assets/toast_sport.png;assets" `
+            --add-data "assets/toast_rest.png;assets" `
+            --add-data "assets/toast_water.png;assets" `
+            --add-data "assets/toast_book.png;assets" `
+            --distpath build\dist --workpath build\work `
             --exclude-module numpy --exclude-module pandas --exclude-module matplotlib `
             --exclude-module scipy --exclude-module PyQt5 --exclude-module unittest `
             --exclude-module pydoc main.py
@@ -74,11 +81,11 @@ jobs:
         run: |
           $ver = python -c "import sys;sys.path.insert(0,'.');from hr import __version__;print(__version__)"
           "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          Copy-Item 使用说明.txt "dist\健康提醒\使用说明.txt"
-          Copy-Item README-EN.txt "dist\健康提醒\README-EN.txt"
-          Remove-Item "dist\健康提醒\config.json" -ErrorAction SilentlyContinue
-          Remove-Item "dist\健康提醒\health_reminder.log" -ErrorAction SilentlyContinue
-          Compress-Archive -Path "dist\健康提醒\*" -DestinationPath "dist\HealthReminder-$ver-portable.zip" -Force
+          Copy-Item 使用说明.txt "build\dist\健康提醒\使用说明.txt"
+          Copy-Item README-EN.txt "build\dist\健康提醒\README-EN.txt"
+          Remove-Item "build\dist\健康提醒\config.json" -ErrorAction SilentlyContinue
+          Remove-Item "build\dist\健康提醒\health_reminder.log" -ErrorAction SilentlyContinue
+          Compress-Archive -Path "build\dist\健康提醒" -DestinationPath "dist\HealthReminder-$ver-portable.zip" -Force
           Write-Host "portable zip: $ver"
 
       - name: NSIS 安装包
