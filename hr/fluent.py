@@ -36,6 +36,18 @@ FLASH_TINT = (147, 197, 253)   # 闪烁提示用的亮蓝（浅一档，暗底�
 
 FIELD_H = 32            # 输入框统一高度
 FIELD_R = 9             # 输入框圆角
+# 输入框四级配色：静息 → 悬停 → 编辑中 → 禁用。
+# 以前四态都画「白底 + #E5EAF2 细描边」，在同样白的卡片上几乎看不出这是个
+# 能填的框，整页显得很淡。现在底比卡片白低一档、描边深两档，一眼就有
+# 「凹进去的输入区」的手感；编辑时再加一圈浅蓝内环，提示当前在改这里。
+FIELD_BG = "#F6F8FC"
+FIELD_BG_ON = "#FFFFFF"
+FIELD_BG_OFF = "#F9FAFC"
+FIELD_BD = "#D3DEEE"
+FIELD_BD_HOT = "#A6C0EB"
+FIELD_BD_OFF = "#E7ECF4"
+FIELD_RING = "#DBE7FD"      # 聚焦时贴着主色描边内侧的一圈浅蓝
+SEG_SEL = "#DCE8FD"         # 时间框里被选中的那一格
 
 _ICON_CACHE = {}
 _IMG_CACHE = {}
@@ -129,12 +141,12 @@ def _round_card_img(w, h):
     K = 3
     im = Image.new("RGBA", (w * K, h * K), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
-    # 阴影只露底部 2px，不能糊成一片，否则窗口底色上会脏
-    d.rounded_rectangle([1 * K, 3 * K, (w - 2) * K, (h - 1) * K],
-                        radius=14 * K, fill=(203, 213, 228, 70))
+    # 阴影只露底部 3px，不能糊成一片，否则窗口底色上会脏
+    d.rounded_rectangle([1 * K, 4 * K, (w - 2) * K, (h - 1) * K],
+                        radius=14 * K, fill=(198, 209, 226, 78))
     d.rounded_rectangle([0, 0, (w - 1) * K, (h - 1) * K],
                         radius=14 * K, fill=SURFACE,
-                        outline="#EBEFF7", width=1 * K)
+                        outline="#E9EEF7", width=1 * K)
     return im.resize((w, h), Image.LANCZOS)
 
 
@@ -579,14 +591,31 @@ class _Field(tk.Canvas):
         self._hot = False
         self._paint_bg()
 
+    def _fill(self):
+        """当前该用的底色：被禁用最暗、编辑/悬停提亮成纯白，静息是浅灰蓝。"""
+        if not getattr(self, "_enabled", True):
+            return FIELD_BG_OFF
+        if self._hot or self._focus:
+            return FIELD_BG_ON
+        return FIELD_BG
+
     def _paint_bg(self):
-        lit = self._hot or self._focus
-        key = ("fld", self.w, self.h, lit)
+        on = getattr(self, "_enabled", True)
+        state = ("focus" if self._focus else
+                 ("hot" if self._hot else ("off" if not on else "idle")))
+        key = ("fld2", self.w, self.h, state)
         if key not in _IMG_CACHE:
-            _IMG_CACHE[key] = ImageTk.PhotoImage(
-                _rounded(self.w, self.h, FIELD_R, fill="#FFFFFF",
-                         outline="#9DBCF5" if self._focus else
-                         ("#B9CCF2" if self._hot else BORDER), width=1))
+            bd = {"focus": ACCENT, "hot": FIELD_BD_HOT,
+                  "off": FIELD_BD_OFF}.get(state, FIELD_BD)
+            im = _rounded(self.w, self.h, FIELD_R, fill=self._fill(),
+                          outline=bd, width=1)
+            if state == "focus":
+                # 贴着蓝边内侧的一圈浅蓝：只有 1px，但放大镜似的把「正在
+                # 输入」这件事点明了，比单纯换个深边框更像 Win11 的焦点态
+                im.alpha_composite(
+                    _rounded(self.w - 2, self.h - 2, max(3, FIELD_R - 1),
+                             outline=FIELD_RING, width=1), (1, 1))
+            _IMG_CACHE[key] = ImageTk.PhotoImage(im)
         self.delete("fldbg")
         self._bg_id = self.create_image(0, 0, anchor="nw",
                                         image=_IMG_CACHE[key], tags="fldbg")
@@ -604,10 +633,10 @@ class NumStepper(_Field):
                  suffix="", on_change=None):
         # 中文「分钟」比英文宽，固定 76px 会让末尾被右侧箭头区盖住。
         # 按最大取值 + 后缀实测宽度，保证任何语言都不截断。
-        # 字号说明：数字用 11、单位用 10，和旁边 12 号的时间框差得不多；
-        # 以前数字 10 / 单位 8，同一行里看着像掉了一个字号。
+        # 字号说明：数字用 11、单位用 10，和下拉框的 10 号字是一档，
+        # 以前数字 12 / 下拉 9，同一行里两种字高看着很跳。
         try:
-            f = tkfont.Font(root=parent, font=_font(12))
+            f = tkfont.Font(root=parent, font=_font(11))
             fs = tkfont.Font(root=parent, font=_font(10))
             need = (f.measure(str(hi)) + 4 + fs.measure(suffix)
                     + 12 + 22 + 8)
@@ -622,6 +651,7 @@ class NumStepper(_Field):
         self.arrow_x = width - 22
         self._arrow_hover = None
         self._entry = None
+        self._pill_img = None   # 箭头区悬停底的图，第一次用到才画
         self._draw()
         self.bind("<Button-1>", self._click)
         self.bind("<MouseWheel>", self._wheel)
@@ -644,18 +674,25 @@ class NumStepper(_Field):
         num = str(self._value())
         if not editing:
             self.create_text(12, self.h // 2, anchor="w", text=num,
-                             fill=TEXT if on else MUTED, font=_font(12))
+                             fill=TEXT if on else MUTED, font=_font(11))
             if self.suffix:
-                nw = tkfont.Font(root=self, font=_font(12)).measure(num)
+                nw = tkfont.Font(root=self, font=_font(11)).measure(num)
                 self.create_text(12 + nw + 4, self.h // 2, anchor="w",
                                  text=self.suffix,
                                  fill=MUTED if on else "#B6C0CE", font=_font(10))
-        # 上下箭头：细线折角，比实心三角干净
+        # 上下箭头：细线折角，比实心三角干净；鼠标压到箭头区时先垫一块
+        # 浅蓝小圆角，让人知道「这一小块是可以点的」，Feedback 更明确。
+        if on and self._arrow_hover:
+            if self._pill_img is None:
+                self._pill_img = ImageTk.PhotoImage(
+                    _rounded(20, max(10, self.h - 10), 7, fill=ACCENT_L))
+            self.create_image(self.w - 22, 5, anchor="nw",
+                              image=self._pill_img)
         cx = self.w - 12
         up = ACCENT if (self._arrow_hover == "up" and on) else (
-            "#94A3B8" if on else "#CBD5E1")
+            "#7C8CA3" if on else "#D2D9E5")
         dn = ACCENT if (self._arrow_hover == "down" and on) else (
-            "#94A3B8" if on else "#CBD5E1")
+            "#7C8CA3" if on else "#D2D9E5")
         self.create_line(cx - 4, self.h // 2 - 4, cx, self.h // 2 - 8,
                          cx + 4, self.h // 2 - 4, fill=up, width=2,
                          capstyle="round", joinstyle="round")
@@ -722,16 +759,18 @@ class NumStepper(_Field):
         self._focus = True
         self._draw()
         ent = tk.Entry(self, justify="left", relief="flat", bd=0,
-                       bg="#FFFFFF", fg=TEXT, insertbackground=ACCENT,
-                       font=_font(12), highlightthickness=0)
+                       bg=self._fill(), fg=TEXT, insertbackground=ACCENT,
+                       font=_font(11), highlightthickness=0)
         ent.insert(0, str(self._value()))
         try:
-            lh = tkfont.Font(root=self, font=_font(12)).metrics("linespace")
+            lh = tkfont.Font(root=self, font=_font(11)).metrics("linespace")
         except Exception:
             lh = 18
         eh = min(self.h - 2, lh + 2)
-        ent.place(x=9, y=max(1, (self.h - eh) // 2),
-                  width=max(18, self.arrow_x - 13), height=eh)
+        # x=11：Entry 内部还有 1px 内边距，落点正好和非编辑态那个 x=12 对齐，
+        # 不然点进去数字会「跳」3px 到左边
+        ent.place(x=11, y=max(1, (self.h - eh) // 2),
+                  width=max(18, self.arrow_x - 15), height=eh)
         self._entry = ent
         ent.focus_set()
         ent.selection_range(0, "end")
@@ -851,6 +890,14 @@ class TimeField(_Field):
     PAD = 9             # 左右留白
 
     def __init__(self, parent, variable, width=None, height=FIELD_H):
+        # 每块宽度按当前字体实测「两位数字」再留 4px，而不是写死 22：
+        # 中文用雅黑、英文用 Segoe UI，同一个 11 号字宽差 2~3px，写死就会
+        # 出现「08 : 00」这种冒号两边空一大截的样子（英文尤其明显）。
+        try:
+            f = tkfont.Font(root=parent, font=_font(11))
+            self.SEG_W = max(16, f.measure("00") + 4)
+        except Exception:
+            self.SEG_W = self.SEG_W
         w = width or (self.SEG_W * 2 + self.COL_W + self.PAD * 2)
         _Field.__init__(self, parent, w, height)
         self.configure(cursor="xterm")   # 能打字，就用文本光标，别用小手
@@ -887,6 +934,7 @@ class TimeField(_Field):
         hh, mm = self._parse()
         xs = self._seg_x()
         live = self._editing if self._entry is not None else None
+        on = getattr(self, "_enabled", True)
         for part, val in (("h", hh), ("m", mm)):
             x = xs[part]
             if self._entry is None and part == self.part:
@@ -895,16 +943,36 @@ class TimeField(_Field):
                 if key not in _IMG_CACHE:
                     _IMG_CACHE[key] = ImageTk.PhotoImage(
                         _rounded(self.SEG_W, max(8, self.h - 12), 6,
-                                 fill=ACCENT_L))
+                                 fill=SEG_SEL))
                 self.create_image(x, 6, anchor="nw", image=_IMG_CACHE[key])
             if part == live:
                 continue          # 正在编辑的那块由 Entry 自己显示
             self.create_text(x + self.SEG_W // 2, self.h // 2,
                              text="%02d" % val,
-                             fill=ACCENT if part == self.part else TEXT,
-                             font=_font(12))
+                             fill=("#B6C0CE" if not on else
+                                   (ACCENT if part == self.part else TEXT)),
+                             font=_font(11))
         self.create_text(xs["h"] + self.SEG_W + self.COL_W // 2, self.h // 2,
-                         text=":", fill=MUTED, font=_font(12))
+                         text=":", fill=MUTED if on else "#CBD5E1",
+                         font=_font(11))
+
+    def set_enabled(self, on):
+        """关掉免打扰/生效时段相关开关时，把时间框一起调暗。
+
+        以前这里靠上层 `configure(state="disabled")` 兜底，但 Canvas 根本
+        没有 state 这一项，结果开关关了、时间框还是黑字，看着像还能改。
+        """
+        if not on:
+            self._cancel()
+        self._enabled = bool(on)
+        if not self._enabled:
+            self.part = None
+        self._draw()
+
+    def cget(self, key):
+        if key == "state":
+            return "normal" if getattr(self, "_enabled", True) else "disabled"
+        return tk.Canvas.cget(self, key)
 
     # ---------- 点击 / 编辑 ----------
     def _click(self, e):
@@ -922,12 +990,12 @@ class TimeField(_Field):
         self._draw()
         hh, mm = self._parse()
         e = tk.Entry(self, justify="center", relief="flat", bd=0,
-                     bg=ACCENT_L, fg=ACCENT, insertbackground=ACCENT,
+                     bg=SEG_SEL, fg=ACCENT, insertbackground=ACCENT,
                      selectbackground=ACCENT, selectforeground="#FFFFFF",
-                     font=_font(12), highlightthickness=0)
+                     font=_font(11), highlightthickness=0)
         e.insert(0, "%02d" % (hh if part == "h" else mm))
         try:
-            lh = tkfont.Font(root=self, font=_font(12)).metrics("linespace")
+            lh = tkfont.Font(root=self, font=_font(11)).metrics("linespace")
         except Exception:
             lh = 22
         eh = min(self.h - 2, lh + 2)
@@ -1034,6 +1102,8 @@ class TimeField(_Field):
 
     def _wheel(self, e):
         """滚轮：调选中的那块；没选就整体 ±5 分钟。编辑态也生效。"""
+        if not getattr(self, "_enabled", True):
+            return "break"
         hh, mm = self._parse()
         d = 1 if e.delta > 0 else -1
         part = self.part or self._editing
@@ -1097,7 +1167,7 @@ class TextField(_Field):
 
     def _make_entry(self):
         e = tk.Entry(self, textvariable=self.var, relief="flat", bd=0,
-                     bg="#FFFFFF", fg=TEXT, insertbackground=ACCENT,
+                     bg=self._fill(), fg=TEXT, insertbackground=ACCENT,
                      font=_font(10), highlightthickness=0)
         # Tk 的 Entry 把文字贴在顶部，框一高字就偏上；按行高定高再垂直居中
         try:
@@ -1112,8 +1182,8 @@ class TextField(_Field):
         e.bind("<Button-1>", self._on_click)
         e.bind("<Return>", lambda ev: self.winfo_toplevel().focus_set())
         self._entry = e
-        self._ph = tk.Label(self, text=self.placeholder, bg="#FFFFFF",
-                            fg="#9AA7BC", font=_font(9), anchor="w",
+        self._ph = tk.Label(self, text=self.placeholder, bg=self._fill(),
+                            fg="#9AA7BC", font=_font(10), anchor="w",
                             cursor="xterm")
         self._ph.bind("<Button-1>", self._on_click)
         self._ph_y = ey
@@ -1123,6 +1193,13 @@ class TextField(_Field):
     def _sync_ph(self):
         if self._ph is None:
             return
+        # 占位文字和真实输入同字号，敲第一个字时不会「字突然变大」
+        fill = self._fill()
+        try:
+            self._entry.configure(bg=fill)
+            self._ph.configure(bg=fill)
+        except tk.TclError:
+            pass
         empty = not str(self.var.get()).strip()
         if empty and not self._focused:
             self._ph.configure(fg="#9AA7BC" if self._enabled else "#B7C1D0")
@@ -1242,10 +1319,10 @@ class Dropdown(_Field):
         self._paint_bg()
         txt = self.var.get()
         self.create_text(12, self.h // 2, anchor="w", text=txt,
-                         fill=TEXT if self._enabled else MUTED, font=_font(9))
+                         fill=TEXT if self._enabled else MUTED, font=_font(10))
         cx, cy = self.w - 15, self.h // 2
         self.create_line(cx - 4, cy - 2, cx, cy + 2, cx + 4, cy - 2,
-                         fill=MUTED if self._enabled else "#CBD5E1", width=2,
+                         fill="#6B7C93" if self._enabled else "#D2D9E5", width=2,
                          capstyle="round", joinstyle="round")
 
     def set_enabled(self, on):
@@ -1303,7 +1380,7 @@ class Dropdown(_Field):
                                  image=self._popup_hl, state="hidden")
             cv.create_text(18, y0 + row_h // 2, anchor="w", text=v,
                            fill=ACCENT if v == cur else TEXT,
-                           font=_font(9, v == cur))
+                           font=_font(10, v == cur))
             self._popup_hl_ids.append((y0, hl))
 
         def _row_at(y):
@@ -1476,7 +1553,7 @@ def make_card(parent, title, desc=None, icon_color=None, icon_text=None,
     所以内容框的方角不会露到卡片圆角外面。
     """
     outer = tk.Canvas(parent, bg=BG, highlightthickness=0, bd=0)
-    outer.pack(fill="x", pady=(0, 7))
+    outer.pack(fill="x", pady=(0, 9))
     inner = tk.Frame(outer, bg=SURFACE)
     win = outer.create_window(18, 9, window=inner, anchor="nw")
 

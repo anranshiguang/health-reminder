@@ -144,7 +144,7 @@ class App(object):
         开机自启、配置文件夹、关于都收进设置窗口 —— 右键菜单越短越好用。
         """
         return [
-            ("status", self._tooltip()),
+            ("status", self._menu_status()),
             ("sep",),
             ("item", i18n.t("menu.test"), self.test_reminder, False, True, "play"),
             ("item", i18n.t("menu.resume") if self.paused else i18n.t("menu.pause"),
@@ -639,6 +639,35 @@ class App(object):
         if self.reason == "reason.lunch":
             return i18n.t("tip.lunch_until", self.cfg["lunch_end"])
         return i18n.t(self.reason)
+
+    def _menu_status(self):
+        """托盘菜单顶部那行状态：短、只说有用的，别把卡片撑宽。
+
+        以前这行和悬停提示共用一句话，「健康提醒 · 距下次提醒 9 小时（明天
+        08:00）」挂上去，菜单最宽的一项就从「专注 1 小时」变成这行字，卡片
+        从 205px 被顶到 323px，又宽又空。现在：
+
+          * 不带「健康提醒 ·」前缀 —— 菜单本来就在这个程序里，名字是废话；
+          * 超过 1 小时只说时间点（明天 08:00 / 周一 08:00），分钟级才说
+            「25 分钟后」，计时中说「还剩 12 分」；
+          * 秒数只留给悬停提示：菜单是打开那一刻的快照，本来也不会跳秒。
+        """
+        if self.paused:
+            return i18n.t("mstat.paused")
+        if self.focus_until > time.time():
+            # 还剩几分钟由下面那行「结束专注（剩 X 分）」交代，这里不重复
+            return i18n.t("mstat.focus")
+        if time.time() < self.armed_at:
+            return i18n.t("mstat.soon")
+        if not self.counting:
+            if self.reason == "reason.offhours":
+                mins, ts = self._next_active(time.time())
+                if mins >= 60:
+                    return self._when_label(ts)
+                if mins > 0:
+                    return i18n.t("mstat.in_min", mins)
+            return self._idle_hint()
+        return i18n.t("mstat.left", max(1, int(self._next_remain()) // 60))
 
     def _tooltip(self):
         if self.paused:

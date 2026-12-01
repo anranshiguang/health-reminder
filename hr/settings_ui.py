@@ -491,9 +491,12 @@ class SettingsWindow(object):
                                                                    pady=4))
         _col(1, i18n.t("set.dnd_short"),
              lambda b: F.Toggle(b, self.dnd_var).pack(side="left", pady=4))
-        _col(2, i18n.t("set.lang_label"),
-             lambda b: F.Dropdown(b, self.lang_var, self._lang_names,
-                                  width=142).pack(side="left"))
+        def _lang_box(b):
+            self.lang_pick = F.Dropdown(b, self.lang_var, self._lang_names,
+                                        width=142)
+            self.lang_pick.pack(side="left")
+
+        _col(2, i18n.t("set.lang_label"), _lang_box)
 
         # 开关联动禁用
         for en, nums in ((self.short_en, [self.short_num]),
@@ -637,7 +640,8 @@ class SettingsWindow(object):
         _row(body, 1, i18n.t("set.sound_enable"), _sound_row)
 
         def _vol_row(b):
-            F.VolumeSlider(b, self.volume_var).pack(side="left")
+            # 滑块宽度和上面那排 180px 的下拉框对齐，右边缘落在同一条竖线上
+            F.VolumeSlider(b, self.volume_var, width=180).pack(side="left")
             pct = tk.Label(b, text=VOL_PCT.get(int(self.volume_var.get()), "70%"),
                            bg=F.SURFACE, fg=F.MUTED, font=F._font(9), anchor="w",
                            width=6)
@@ -683,19 +687,31 @@ class SettingsWindow(object):
         _row(body, 1, i18n.t("set.workdays"),
              lambda b: F.WeekPicker(b, self.day_vars, width=336).pack(side="left"))
 
+        dnd_pairs = []
+
         def _mk_dnd(en_var, s_var, e_var):
             def build(b):
                 F.Toggle(b, en_var).pack(side="left", padx=(0, 16))
-                F.TimeField(b, s_var).pack(side="left")
+                s = F.TimeField(b, s_var)
+                s.pack(side="left")
                 tk.Label(b, text="—", bg=F.SURFACE, fg=F.MUTED,
                          font=F._font(9)).pack(side="left", padx=10)
-                F.TimeField(b, e_var).pack(side="left")
+                e = F.TimeField(b, e_var)
+                e.pack(side="left")
+                # 开关关掉时把时间框一起调暗：不然「夜间免打扰」明明是关的，
+                # 右边 22:00 还是黑字，看着像已经在生效
+                dnd_pairs.append((en_var, [s, e]))
             return build
 
         _row(body, 2, i18n.t("set.lunch_dnd"), _mk_dnd(self.lunch_en,
                                                       self.lunch_s, self.lunch_e))
         _row(body, 3, i18n.t("set.night_dnd"), _mk_dnd(self.night_en,
                                                       self.night_s, self.night_e))
+
+        for en_var, flds in dnd_pairs:
+            en_var.trace("w", lambda *a, v=en_var, fs=flds:
+                         self._sync_enable(v, fs))
+            self._sync_enable(en_var, flds)
 
         def _idle(b):
             F.NumStepper(b, self.idle_var, 1, 120,

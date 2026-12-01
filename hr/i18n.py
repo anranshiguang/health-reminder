@@ -120,6 +120,13 @@ ZH_TABLE = {
     # ---- 托盘悬停提示 ----
     "tip.paused": "健康提醒 · 已暂停",
     "tip.focus": "健康提醒 · 专注中，剩 %d 分",
+    # 托盘菜单顶部那行「状态胶囊」：不带「健康提醒 ·」前缀。
+    # 菜单本身就在这个程序里，重复一遍名字只会把这行撑长、把卡片撑宽。
+    "mstat.paused": "已暂停",
+    "mstat.focus": "专注中",
+    "mstat.soon": "稍后开始计时",
+    "mstat.in_min": "%d 分钟后",
+    "mstat.left": "还剩 %d 分",
     "tip.soon": "健康提醒 · 稍后开始计时",
     "tip.reason": "健康提醒 · %s",
     "tip.next": "距下次提醒 %d 分 %d 秒",
@@ -273,7 +280,7 @@ EN_TABLE = {
     "card.custom.desc": "Write your own message, on your own rhythm",
     "set.custom_title": "Title",
     "set.custom_body": "Message",
-    "set.custom_title_ph": "e.g. Stand up and walk a bit",
+    "set.custom_title_ph": "e.g. Get up and walk",
     "set.custom_body_ph": "Your own words — shown on the reminder card",
     "set.custom_type": "Type",
     "type.normal": "Normal (fades in 10s)",
@@ -346,6 +353,11 @@ EN_TABLE = {
 
     "tip.paused": "Health Reminder — paused",
     "tip.focus": "Health Reminder — focus, %d min left",
+    "mstat.paused": "Paused",
+    "mstat.focus": "Focus mode",
+    "mstat.soon": "Starting soon",
+    "mstat.in_min": "in %d min",
+    "mstat.left": "%d min left",
     "tip.soon": "Health Reminder — starting soon",
     "tip.reason": "Health Reminder — %s",
     "tip.next": "Next reminder in %d min %d s",

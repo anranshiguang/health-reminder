@@ -1,5 +1,5 @@
 ﻿========================================
-  Health Reminder  v1.5.0  -  Quick start
+  Health Reminder  v1.5.1  -  Quick start
 ========================================
 
 A quiet break reminder for Windows: it lives in the tray, shows a small card
@@ -12,13 +12,13 @@ Source: https://github.com/anranshiguang/health-reminder
 1. Which build?
 ----------------------------------------
 
-[Installer]  File: HealthReminder-1.5.0-Setup.exe
+[Installer]  File: HealthReminder-1.5.1-Setup.exe
   - Double-click and click Next (you can change the folder)
   - Adds Start-menu and desktop shortcuts
   - To remove: Settings > Apps > Installed apps > Health Reminder > Uninstall
   - No administrator rights needed
 
-[Portable]   File: HealthReminder-1.5.0-portable.zip
+[Portable]   File: HealthReminder-1.5.1-portable.zip
   - Unzip anywhere on a local drive (non-ASCII paths are fine)
   - Run "健康提醒.exe"
   - To remove: just delete the folder
@@ -50,7 +50,8 @@ The exe is simply not code-signed.
 3. Tray menu (right-click the icon)
 ----------------------------------------
 
-Top row (grey)       "Next reminder in X min Y s" - no need to hover
+Top row (blue)       Status without hovering: "X min left" while counting,
+                     just "tomorrow 08:00" outside active hours
 Test the reminder    Show one card now
 Pause / Resume       Temporarily silent, click again to resume
 Focus for 1 hour     Completely quiet; one reminder when it ends.

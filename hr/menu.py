@@ -65,11 +65,11 @@ def _card_image(w, h):
     return im
 
 
-def _status_image(w, h):
+def _status_image(w, h, r=8):
     """顶部状态区底：浅蓝圆角块，四角填卡片白（不能填透明色）。"""
     im = Image.new("RGB", (w, h), CARD)
     d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=8, fill=STATUS_BG)
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=r, fill=STATUS_BG)
     return im
 
 
@@ -196,17 +196,30 @@ class TrayMenu(object):
                 continue
             if it[0] == "status":
                 inset = int(4 * self.scale)
-                self._status_bg = ImageTk.PhotoImage(
-                    _status_image(self.w - inset * 2, self.status_h))
-                self.canvas.create_image(inset, y, anchor="nw", image=self._status_bg)
-                # 时钟小图标：17px 才看得清是钟，原来 15px 糊成一坨圆
+                # 状态胶囊按文字宽度收窄，不铺满整行：文案短的时候（「已暂停」）
+                # 铺满会留一大片空蓝底，看着像没加载完。宽度取文字实测 + 图标
+                # + 左右内边距，右边再多留 4px 呼吸。
                 ck = int(17 * self.scale)
+                try:
+                    tw = tkfont.Font(root=self.root, font=self.f_status).measure(it[1])
+                except Exception:
+                    tw = self.w // 2
+                chip_w = min(self.w - inset * 2,
+                             int(10 * self.scale) + ck + int(8 * self.scale)
+                             + tw + int(14 * self.scale))
+                chip_h = self.status_h - int(6 * self.scale)
+                self._status_bg = ImageTk.PhotoImage(
+                    _status_image(chip_w, chip_h, chip_h // 2))
+                cy = y + self.status_h // 2
+                self.canvas.create_image(inset, cy - chip_h // 2, anchor="nw",
+                                         image=self._status_bg)
+                # 时钟小图标：15px，再小就糊成一坨圆
                 clk = _draw_icon("clock", ck, STATUS_FG)
-                self.canvas.create_image(inset + int(9 * self.scale),
-                                         y + (self.status_h - ck) // 2,
+                self.canvas.create_image(inset + int(10 * self.scale),
+                                         cy - ck // 2,
                                          anchor="nw", image=clk)
-                self.canvas.create_text(inset + int(32 * self.scale),
-                                        y + self.status_h // 2, anchor="w",
+                self.canvas.create_text(inset + int(10 * self.scale) + ck + int(8 * self.scale),
+                                        cy, anchor="w",
                                         text=it[1], fill="#%02X%02X%02X" % STATUS_FG,
                                         font=self.f_status)
                 y += self.status_h
