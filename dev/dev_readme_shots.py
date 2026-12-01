@@ -92,7 +92,7 @@ def build(lang):
     print("saved", out, bg.size)
 
 
-def shot_settings():
+def shot_settings(out="docs/images/settings.png"):
     cfg = config.load()
     cfg["custom_enabled"] = True
     cfg["custom_title"] = "该做眼保健操了"
@@ -112,8 +112,8 @@ def shot_settings():
         pass
     x, y = win.winfo_rootx(), win.winfo_rooty()
     im = ImageGrab.grab(bbox=(x, y, x + win.winfo_width(), y + win.winfo_height()))
-    im.save("docs/images/settings.png")
-    print("saved docs/images/settings.png", im.size)
+    im.save(out)
+    print("saved", out, im.size)
     holder.close()
 
 
@@ -123,8 +123,8 @@ def run():
 
 
 def done():
-    if lang == "zh":
-        shot_settings()
+    shot_settings("docs/images/settings.png" if lang == "zh"
+                  else "docs/images/settings-en.png")
     root.after(200, root.quit)
 
 

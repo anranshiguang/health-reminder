@@ -509,7 +509,8 @@ class App(object):
                 self._settings = None
         self._settings = settings_ui.open_window(
             self.root, self.cfg, self._apply_cfg, self.status_text,
-            on_close=self._on_settings_closed, on_open_config=self.reveal_config)
+            on_close=self._on_settings_closed, on_open_config=self.reveal_config,
+            on_reopen=self.open_settings)
 
     def _toast_moved(self, x, y, w=0, h=0):
         """提示条被拖到新位置：夹回屏幕后写进配置，下次还出现在这儿。"""

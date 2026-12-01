@@ -31,7 +31,6 @@ ZH_TABLE = {
 
     # ---- 设置窗口：导航与卡片 ----
     "nav.reminders": "提醒设置",
-    "nav.popup": "通知样式",
     "nav.more": "更多设置",
     "nav.about": "关于我们",
     "set.subtitle": "健康提醒 · 设置",
@@ -261,7 +260,6 @@ EN_TABLE = {
     "app.long_sub_min": "Stand up and move for %d min",
 
     "nav.reminders": "Reminders",
-    "nav.popup": "Notifications",
     "nav.more": "More",
     "nav.about": "About",
     "set.subtitle": "Health Reminder · Settings",

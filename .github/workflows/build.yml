@@ -26,7 +26,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install pystray Pillow
 
-      - name: 跑自检（30 项）
+      - name: 跑逻辑自检
         run: python dev/dev_selftest.py
 
       - name: 语法检查
@@ -67,6 +67,7 @@ jobs:
           $ver = python -c "import sys;sys.path.insert(0,'.');from hr import __version__;print(__version__)"
           "VER=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           Copy-Item 使用说明.txt "dist\健康提醒\使用说明.txt"
+          Copy-Item README-EN.txt "dist\健康提醒\README-EN.txt"
           Remove-Item "dist\健康提醒\config.json" -ErrorAction SilentlyContinue
           Remove-Item "dist\健康提醒\health_reminder.log" -ErrorAction SilentlyContinue
           Compress-Archive -Path "dist\健康提醒\*" -DestinationPath "dist\HealthReminder-$ver-portable.zip" -Force

@@ -42,65 +42,18 @@ _ICON_CACHE = {}
 
 
 def _draw_icon(name, size, color):
-    """简约线性图标，3 倍超采样后缩回，边缘平滑。"""
+    """菜单图标：复用设置界面那套线性图标（8 倍超采样）。
+
+    以前这里单独画一套 3 倍采样的，和设置窗口的图标风格、精度都不一致，
+    16px 下「咖啡杯」糊成一团、「齿轮」只剩个圆点。现在两边共用一份
+    画法，菜单里只是把线宽调粗一点点 —— 白底小图标太细会发虚。
+    """
     key = (name, color, size)
     if key in _ICON_CACHE:
         return _ICON_CACHE[key]
-    K = 3
-    s = size * K
-    im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    c = color
-    w = max(1, 2 * K)
-    m = 3 * K
-    if name == "play":                      # 立即测试：播放三角
-        d.polygon([(m + K, m), (m + K, s - m), (s - m - K, s // 2)], fill=c)
-    elif name == "pause":                   # 暂停：两条竖条
-        d.rounded_rectangle([m + K, m, m + 3 * K, s - m], radius=K, fill=c)
-        d.rounded_rectangle([s - m - 3 * K, m, s - m - K, s - m], radius=K, fill=c)
-    elif name == "clock":                   # 顶部状态：时钟
-        d.ellipse([m, m, s - m, s - m], outline=c, width=w)
-        d.line([s // 2, s // 2, s // 2, m + 4 * K], fill=c, width=w)
-        d.line([s // 2, s // 2, s - m - 5 * K, s // 2 + 2 * K],
-               fill=c, width=w)
-    elif name == "cup":                     # 专注：咖啡杯（免打扰）
-        d.rounded_rectangle([m + 2 * K, m + 4 * K, s - m - 5 * K, s - m],
-                            radius=2 * K, outline=c, width=w)
-        d.arc([s - m - 10 * K, s // 2 - 5 * K, s - m + 2 * K, s // 2 + 5 * K],
-              270, 90, fill=c, width=w)
-        d.line([m + 2 * K, s - m + 2 * K, s - m - 4 * K, s - m + 2 * K],
-               fill=c, width=w)
-    elif name == "focus":                   # 兼容旧调用：月亮
-        d.pieslice([m, m, s - m, s - m], 60, 300, fill=c)
-        d.ellipse([s // 2 - K, m + K, s - m + 3 * K, s - m - K], fill=(0, 0, 0, 0))
-    elif name == "power":                   # 开机：电源符号（粗线圆弧+竖线）
-        d.arc([m + K, m + K, s - m - K, s - m - K], 130, 410, fill=c, width=3 * K)
-        d.line([s // 2, m, s // 2, s // 2], fill=c, width=3 * K)
-    elif name == "gear":                    # 设置：实心圆 + 内白点（简化齿轮）
-        cx = cy = s // 2
-        ro = s // 2 - m
-        ri = ro // 2
-        d.ellipse([cx - ro, cy - ro, cx + ro, cy + ro], fill=c)
-        d.ellipse([cx - ri, cy - ri, cx + ri, cy + ri], fill=(0, 0, 0, 0))
-    elif name == "folder":                  # 文件夹
-        d.rounded_rectangle([m, m + 3 * K, s - m, s - m], radius=K,
-                            outline=c, width=w)
-        d.line([m, m + 3 * K, m + 4 * K, m + K, s // 2, m + K],
-               fill=c, width=w)
-    elif name == "info":                    # 关于：圆圈 i
-        d.ellipse([m, m, s - m, s - m], outline=c, width=w)
-        d.ellipse([s // 2 - K, m + 3 * K, s // 2 + K, m + 5 * K], fill=c)
-        d.line([s // 2, m + 7 * K, s // 2, s - m - 3 * K], fill=c, width=w)
-    elif name == "quit":                    # 退出：箭头出门
-        d.line([m + 2 * K, s // 2, s - m - 4 * K, s // 2], fill=c, width=w)
-        d.line([s - m - 8 * K, s // 2 - 4 * K, s - m - 4 * K, s // 2],
-               fill=c, width=w)
-        d.line([s - m - 8 * K, s // 2 + 4 * K, s - m - 4 * K, s // 2],
-               fill=c, width=w)
-        d.line([s - m - 2 * K, m + K, s - m - 2 * K, s - m - K],
-               fill=c, width=w)
-    out = im.resize((size, size), Image.LANCZOS)
-    _ICON_CACHE[key] = ImageTk.PhotoImage(out)
+    from .fluent import _icon_img
+    im = _icon_img(name, size, color, lw=max(1.5, size * 0.10))
+    _ICON_CACHE[key] = ImageTk.PhotoImage(im)
     return _ICON_CACHE[key]
 
 
@@ -246,12 +199,13 @@ class TrayMenu(object):
                 self._status_bg = ImageTk.PhotoImage(
                     _status_image(self.w - inset * 2, self.status_h))
                 self.canvas.create_image(inset, y, anchor="nw", image=self._status_bg)
-                # 时钟小图标
-                clk = _draw_icon("clock", int(15 * self.scale), STATUS_FG)
-                self.canvas.create_image(inset + int(8 * self.scale),
-                                         y + (self.status_h - int(15 * self.scale)) // 2,
+                # 时钟小图标：17px 才看得清是钟，原来 15px 糊成一坨圆
+                ck = int(17 * self.scale)
+                clk = _draw_icon("clock", ck, STATUS_FG)
+                self.canvas.create_image(inset + int(9 * self.scale),
+                                         y + (self.status_h - ck) // 2,
                                          anchor="nw", image=clk)
-                self.canvas.create_text(inset + int(28 * self.scale),
+                self.canvas.create_text(inset + int(32 * self.scale),
                                         y + self.status_h // 2, anchor="w",
                                         text=it[1], fill="#%02X%02X%02X" % STATUS_FG,
                                         font=self.f_status)

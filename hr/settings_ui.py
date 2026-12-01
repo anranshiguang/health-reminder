@@ -110,11 +110,12 @@ class _NavItem(tk.Canvas):
 
 class SettingsWindow(object):
     def __init__(self, root, cfg, on_save, get_status=None, on_close=None,
-                 on_open_config=None):
+                 on_open_config=None, on_reopen=None):
         _prep_font()
         self.on_save = on_save
         self.on_close = on_close
         self.on_open_config = on_open_config
+        self.on_reopen = on_reopen
         self.get_status = get_status
         self.cfg_in = cfg
         self._status_job = None
@@ -136,6 +137,14 @@ class SettingsWindow(object):
         self.ui_scale = max(1.0, winapi.dpi_scale())
         self.win_w = int(WIN_W * self.ui_scale)
         self.win_h = int(WIN_H * self.ui_scale)
+        # 屏幕装不下就别硬撑：压到工作区高度，超出的内容靠页面滚动看。
+        # 否则 150% 缩放的笔记本上窗口 1215 高，底部「保存」直接掉到屏幕外。
+        try:
+            avail = self.win.winfo_screenheight() - 80
+            if self.win_h > avail:
+                self.win_h = max(560, avail)
+        except Exception:
+            pass
         self.win.minsize(self.win_w, self.win_h)
         self.win.maxsize(self.win_w, self.win_h)
         self.win.protocol("WM_DELETE_WINDOW", self.close)
@@ -159,6 +168,7 @@ class SettingsWindow(object):
         self._build_page_reminders()
         self._build_page_more()
         self._build_page_about()
+        self._align_rows()
 
         self._show_page("reminders")
         # 键盘习惯：Esc 关掉不保存，Ctrl+S 保存
@@ -167,6 +177,7 @@ class SettingsWindow(object):
         self.win.bind("<Control-S>", lambda e: self._save())
         # 点窗口里任何地方：把还开着的输入框收起并提交
         self.win.bind("<Button-1>", self._on_any_click, add="+")
+        self.win.bind("<MouseWheel>", self._on_wheel, add="+")
         self._center()
         self._tick_status()
 
@@ -243,8 +254,12 @@ class SettingsWindow(object):
                      bd=0).pack(side="left", padx=(0, 12))
         except Exception:
             pass
-        tk.Label(inner, text=i18n.t("set.subtitle"), bg=F.SURFACE, fg=F.TEXT,
-                 font=F._font(13, True)).pack(side="left")
+        # 顶栏写字要留给「当前页名」：系统标题栏已经写了「健康提醒 · 设置」，
+        # 这里再重复一遍就是两层一样的标题，切页时也看不出自己在哪。
+        self._top_title = tk.Label(inner, text=i18n.t("nav.reminders"),
+                                   bg=F.SURFACE, fg=F.TEXT,
+                                   font=F._font(13, True))
+        self._top_title.pack(side="left")
         # 运行状态挪到标题栏右侧：下面的内容页就多出一整行的高度
         self.status_canvas = tk.Canvas(inner, bg=F.SURFACE, width=460,
                                        height=30, highlightthickness=0, bd=0)
@@ -260,23 +275,92 @@ class SettingsWindow(object):
         wrap = tk.Frame(nav, bg=F.SURFACE)
         wrap.pack(fill="x", padx=16, pady=(16, 0))
         self.nav_items = {}
-        for key, label, icon in (("reminders", "nav.reminders", "gear"),
+        for key, label, icon in (("reminders", "nav.reminders", "alarm"),
                                  ("more", "nav.more", "sliders"),
                                  ("about", "nav.about", "info")):
             it = _NavItem(wrap, icon, i18n.t(label),
                           lambda k=key: self._show_page(k))
             it.pack(fill="x", pady=2)
             self.nav_items[key] = it
+        # 导航下半截一大块空白，顺手把版本号放这儿：不占地方，
+        # 用户反馈问题时也能一眼说出是哪个版本。
+        from . import __version__
+        tk.Label(nav, text="v%s" % __version__, bg=F.SURFACE, fg="#AAB4C6",
+                 font=F._font(8)).pack(side="bottom", anchor="w", padx=22,
+                                        pady=(0, 14))
 
     def _nav_active(self, key):
         for k, it in self.nav_items.items():
             it.set_active(k == key)
 
+    def _new_page(self, key):
+        """每页套一层 ScrollHost，返回内容 Frame —— 页面代码照旧往 page 里塞。"""
+        host = F.ScrollHost(self.content, F.BG)
+        self.pages[key] = host
+        return host.inner
+
+    def _align_rows(self):
+        """同一页里所有「标签 + 控件」行，标签列取同一个宽度。
+
+        以前每张卡片各算各的：标签短的那张列宽 104，长的那张被
+        「鼠标悬停时暂停倒计时」撑到 144，于是两张卡片的控件左边缘
+        差了 40px，上下扫一眼就能看出没对齐。这里统一按该页最宽的
+        标签列拉平，控件就都落在同一条竖线上了。
+        """
+        for host in self.pages.values():
+            try:
+                host.inner.update_idletasks()
+            except Exception:
+                continue
+            grids = []
+            stack = [host.inner]
+            while stack:
+                node = stack.pop()
+                for ch in node.winfo_children():
+                    stack.append(ch)
+                    # 只认「一行标签 + 一列控件」的两列网格；
+                    # 高级设置那种 5 列网格不算，它没有标签列。
+                    # 注意 grid_size() 返回的是 (列数, 行数)。
+                    if isinstance(ch, tk.Frame) and ch.grid_size()[0] == 2:
+                        try:
+                            box = ch.grid_bbox(0, 0)
+                        except Exception:
+                            continue
+                        if box[2] > 0:
+                            grids.append((ch, box[2]))
+            if not grids:
+                continue
+            need = max(w for _f, w in grids)
+            for f, _w in grids:
+                try:
+                    f.columnconfigure(0, minsize=need)
+                except Exception:
+                    pass
+
     def _show_page(self, key):
+        self._cur_page = key
         self._nav_active(key)
         for k, p in self.pages.items():
             p.pack_forget()
-        self.pages[key].pack(fill="both", expand=True)
+        if getattr(self, "_top_title", None) is not None:
+            self._top_title.configure(text=i18n.t("nav." + key))
+        host = self.pages[key]
+        host.pack(fill="both", expand=True)
+        # 切页回到顶部：上一页滚到中间，切过来还停在中段会很懵
+        host.to_top()
+
+    def _on_wheel(self, e):
+        """窗口级滚轮：内容页跟着滚。
+
+        数字框/时间框自己处理滚轮并 return "break"，到不了这儿，
+        所以不会出现「调数值的同时页面也跟着滚」。
+        """
+        host = self.pages.get(getattr(self, "_cur_page", "reminders"))
+        if host is not None:
+            try:
+                host.scroll(e.delta)
+            except Exception:
+                pass
 
     # ---------- 图标 ----------
     def _card_icons(self):
@@ -299,8 +383,7 @@ class SettingsWindow(object):
 
     # ---------- 页面：提醒设置 ----------
     def _build_page_reminders(self):
-        page = tk.Frame(self.content, bg=F.BG)
-        self.pages["reminders"] = page
+        page = self._new_page("reminders")
 
         imgs = self._card_icons()
         c, body = F.make_card(page, i18n.t("card.rest"), i18n.t("card.rest.desc"),
@@ -530,8 +613,7 @@ class SettingsWindow(object):
 
     # ---------- 页面：更多设置 ----------
     def _build_page_more(self):
-        page = tk.Frame(self.content, bg=F.BG)
-        self.pages["more"] = page
+        page = self._new_page("more")
 
         # ① 通知样式：原来单独占一页，并到这里省掉一个导航项
         c, body = F.make_card(page, i18n.t("set.notify"), icon_name="bell")
@@ -619,7 +701,7 @@ class SettingsWindow(object):
             F.NumStepper(b, self.idle_var, 1, 120,
                          suffix=i18n.t("set.minutes")).pack(side="left")
             tk.Label(b, text=i18n.t("set.idle_detect_desc"), bg=F.SURFACE,
-                     fg=F.MUTED, font=F._font(8)).pack(side="left", padx=(12, 0))
+                     fg=F.MUTED, font=F._font(8)).pack(side="left", padx=(20, 0))
 
         _row(body, 4, i18n.t("set.idle_detect"), _idle)
 
@@ -628,7 +710,7 @@ class SettingsWindow(object):
         c, body = F.make_card(page, "")
         row = tk.Frame(body, bg=F.SURFACE)
         row.pack(fill="x")
-        ic = F._line_icon("folder", 18, F.MUTED)
+        ic = F._line_icon("folder", 22, F.MUTED)
         tk.Label(row, image=ic, bg=F.SURFACE, bd=0).pack(side="left",
                                                          padx=(0, 12))
         texts = tk.Frame(row, bg=F.SURFACE)
@@ -674,8 +756,7 @@ class SettingsWindow(object):
 
     # ---------- 页面：关于 ----------
     def _build_page_about(self):
-        page = tk.Frame(self.content, bg=F.BG)
-        self.pages["about"] = page
+        page = self._new_page("about")
         # 不传标题：下面大图标 + 名称已经说明了，再挂一个卡片标题会重复
         c, body = F.make_card(page, "")
 
@@ -898,7 +979,21 @@ class SettingsWindow(object):
             self.on_save(cfg)
         except Exception:
             pass
+        if cfg.get("language") != self.cfg_in.get("language"):
+            # 语言换了：直接按新语言重开一扇窗，比让用户自己关掉再打开省事
+            self._reopen()
+            return
         self._flash_saved()
+
+    def _reopen(self):
+        """关掉当前窗口，交给 App 用新语言重新开一个。"""
+        cb, root = self.on_reopen, self.win.master
+        self.close()
+        if cb:
+            try:
+                root.after(80, cb)
+            except Exception:
+                pass
 
     def _flash_saved(self):
         """轻量级保存反馈：底部短暂显示绿色提示。"""
@@ -1065,9 +1160,9 @@ class AboutWindow(object):
 
 
 def open_window(root, cfg, on_save, get_status=None, on_close=None,
-                on_open_config=None):
+                on_open_config=None, on_reopen=None):
     return SettingsWindow(root, cfg, on_save, get_status, on_close,
-                          on_open_config)
+                          on_open_config, on_reopen)
 
 
 def open_about(root, on_close=None, on_open_config=None, on_quit=None):

@@ -20,7 +20,7 @@ SetCompressor /SOLID lzma
 !define APP_ID          "HealthReminder"
 !define APP_PUBLISHER   "anranshiguang"
 !define APP_URL         "https://github.com/anranshiguang/health-reminder"
-!define VERSION         "1.4.0"
+!define VERSION         "1.5.0"
 !define SRC_DIR         "..\build\dist\健康提醒"
 !define OUT_FILE        "..\dist\HealthReminder-${VERSION}-Setup.exe"
 !define REG_UNINSTALL   "Software\Microsoft\Windows\CurrentVersion\Uninstall\${APP_ID}"
@@ -116,7 +116,7 @@ SectionEnd
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain}      "程序本体，必装。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecStartMenu} "在开始菜单里放一个入口。"
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop}   "在桌面放一个快捷方式。"
-  !insertmacro MUI_DESCRIPTION_TEXT ${SecAutoStart} "开机自动运行（可在托盘菜单里随时关掉）。"
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecAutoStart} "开机自动运行（可在设置 → 高级设置里随时关掉）。"
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 ; ------------------------------------------------------------
@@ -136,9 +136,10 @@ Section "Uninstall"
   ; 清掉开机自启，不然注册表会留一条指向已删程序的记录
   DeleteRegValue HKCU "${REG_RUN}" "${APP_ID}"
 
-  Delete "$SMPROGRAMS\${APP_NAME}\${APP_NAME}.lnk"
-  Delete "$SMPROGRAMS\${APP_NAME}\卸载 ${APP_NAME}.lnk"
-  RMDir  "$SMPROGRAMS\${APP_NAME}"
+  ; 用通配符清整个文件夹：快捷方式名以后改了也不会漏删。
+  ; /REBOOTOK 兜住「资源管理器正占着 .lnk」的情况，不强求当场删掉。
+  Delete /REBOOTOK "$SMPROGRAMS\${APP_NAME}\*.lnk"
+  RMDir /REBOOTOK "$SMPROGRAMS\${APP_NAME}"
   Delete "$DESKTOP\${APP_NAME}.lnk"
 
   RMDir /r "$INSTDIR"

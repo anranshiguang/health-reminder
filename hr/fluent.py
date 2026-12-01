@@ -153,86 +153,189 @@ def _popup_card(w, h, r=10):
     return im
 
 
-def _line_icon(name, size, color):
-    """线性图标，3 倍超采样后缩回，避免 16px 下发糊。"""
-    key = (name, color, size)
-    if key in _ICON_CACHE:
-        return _ICON_CACHE[key]
-    K = 3
+def _pol(cx, cy, r, deg):
+    """极坐标 → 直角坐标（0° 在 3 点方向，角度顺时针，和 PIL 一致）。"""
+    a = math.radians(deg)
+    return (cx + r * math.cos(a), cy + r * math.sin(a))
+
+
+def _icon_img(name, size, color, lw=None):
+    """线性图标（返回 PIL 图）。
+
+    统一在 100×100 的设计网格里画，所有坐标乘 u 换算到实际画布，
+    换尺寸时只缩放不重画 —— 这样 16px 和 38px 的图标形状完全一致。
+
+    8 倍超采样再 LANCZOS 缩回：3 倍在 16~18px 上还是能看出阶梯，
+    8 倍基本和矢量一样干净。
+    线宽取「尺寸的 8%」（18px → 约 1.45px）：再细就发虚，再粗就糊成团。
+    lw 可以覆盖：白色小卡片上的菜单图标要略粗一点才看得清。
+    """
+    K = 8
     s = size * K
     im = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     d = ImageDraw.Draw(im)
     c = color
-    w = max(1, 2 * K)
-    m = 3 * K
-    if name == "gear":
-        cx = cy = s // 2
-        ro, ri = s // 2 - m, s // 5
-        d.ellipse([cx - ro, cy - ro, cx + ro, cy + ro], outline=c, width=w)
-        d.ellipse([cx - ri, cy - ri, cx + ri, cy + ri], outline=c, width=w)
-        for i in range(8):
-            a = i * math.pi / 4
-            x1 = cx + int((ro + K) * math.cos(a))
-            y1 = cy + int((ro + K) * math.sin(a))
-            x2 = cx + int((ro - 2 * K) * math.cos(a))
-            y2 = cy + int((ro - 2 * K) * math.sin(a))
-            d.line([x2, y2, x1, y1], fill=c, width=w)
+    u = s / 100.0
+    px = lw if lw else min(3.0, max(1.15, size * 0.080))
+    w = max(1, int(round(px * K)))
+    cx = cy = s / 2.0
+
+    if name == "alarm":
+        # 闹钟：表盘 + 指针 + 两只铃耳 + 底座两只脚（「提醒」用它最直白）
+        r = 34.0 * u
+        cy = 50.0 * u
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=c, width=w)
+        d.line([cx, cy, cx, cy - r * 0.56], fill=c, width=w)
+        d.line([cx, cy, cx + r * 0.40, cy], fill=c, width=w)
+        for sx in (-1, 1):
+            ang = 202 if sx < 0 else 338
+            d.line([_pol(cx, cy, r * 0.99, ang), _pol(cx, cy, r * 1.14, ang)],
+                   fill=c, width=w + int(round(0.25 * K)))
+        for sx in (-1, 1):
+            a1, a2 = (60, 52) if sx < 0 else (120, 128)
+            d.line([_pol(cx, cy, r * 0.98, a1), _pol(cx, cy, r * 1.13, a2)],
+                   fill=c, width=w)
+
+    elif name == "gear":
+        # 齿轮：梯形齿的外轮廓 + 中心孔（描边式，不依赖底色才能挖洞）
+        # 外径统一到 72 格 —— 之前画到 94，在菜单里比别的图标大一圈
+        n, ro, ri, hub = 8, 36.0 * u, 27.0 * u, 13.0 * u
+        step = 360.0 / n
+        pts = []
+        for i in range(n):
+            a = i * step - 90
+            pts.append(_pol(cx, cy, ri, a - step * 0.50))
+            pts.append(_pol(cx, cy, ro, a - step * 0.25))
+            pts.append(_pol(cx, cy, ro, a + step * 0.25))
+            pts.append(_pol(cx, cy, ri, a + step * 0.50))
+        d.polygon(pts, outline=c, width=w)
+        d.ellipse([cx - hub, cy - hub, cx + hub, cy + hub], outline=c, width=w)
+
     elif name == "bell":
-        d.pieslice([m, m, s - m, s - m], 180, 360, fill=c)
-        d.rectangle([m, s // 2, s - m, s - m - 2 * K], fill=c)
-        d.ellipse([s // 2 - 3 * K, s - m - 4 * K,
-                   s // 2 + 3 * K, s - m + 2 * K], fill=c)
+        # 铃铛：半圆顶 + 两条直边 + 底沿 + 铃舌（线性，不再是实心块）
+        bw, top, bot = 32.0 * u, 16.0 * u, 70.0 * u
+        d.arc([cx - bw, top, cx + bw, top + 2 * bw], 180, 360, fill=c, width=w)
+        d.line([cx - bw, top + bw, cx - bw, bot], fill=c, width=w)
+        d.line([cx + bw, top + bw, cx + bw, bot], fill=c, width=w)
+        d.line([cx - bw - 4 * u, bot, cx + bw + 4 * u, bot], fill=c, width=w)
+        r = 5.6 * u
+        d.ellipse([cx - r, bot + 9 * u - r, cx + r, bot + 9 * u + r], fill=c)
+
     elif name == "sliders":
-        for frac in (0.25, 0.5, 0.75):
-            x = int(s * frac)
-            d.line([x, m, x, s - m], fill=c, width=w)
-            d.ellipse([x - 4 * K, s // 2 - 4 * K,
-                       x + 4 * K, s // 2 + 4 * K], fill=c)
+        # 推子：三条横轨，滑钮各自停在不同位置 —— 一眼就是「可调」
+        x0, x1, k = 13.0 * u, 87.0 * u, 8.4 * u
+        for fy, fk in ((24.0, 64.0), (50.0, 37.0), (76.0, 70.0)):
+            y, kx = fy * u, fk * u
+            d.line([x0, y, kx - k - w * 0.5, y], fill=c, width=w)
+            d.line([kx + k + w * 0.5, y, x1, y], fill=c, width=w)
+            d.ellipse([kx - k, y - k, kx + k, y + k], outline=c, width=w)
+
     elif name == "info":
+        m = 14.0 * u
         d.ellipse([m, m, s - m, s - m], outline=c, width=w)
-        d.ellipse([s // 2 - K, m + 3 * K, s // 2 + K, m + 5 * K], fill=c)
-        d.line([s // 2, m + 6 * K, s // 2, s - m - 3 * K], fill=c, width=w)
+        r, cy_dot = 5.8 * u, 31.0 * u
+        d.ellipse([cx - r, cy_dot - r, cx + r, cy_dot + r], fill=c)
+        d.line([cx, 44.0 * u, cx, 72.0 * u], fill=c, width=w)
+
     elif name == "sparkle":
-        cx = cy = s // 2
-        d.line([cx, m, cx, m + 5 * K], fill=c, width=w)
-        d.line([cx, s - m - 5 * K, cx, s - m], fill=c, width=w)
-        d.line([m, cy, m + 5 * K, cy], fill=c, width=w)
-        d.line([s - m - 5 * K, cy, s - m, cy], fill=c, width=w)
-        d.ellipse([cx - 3 * K, cy - 3 * K, cx + 3 * K, cy + 3 * K], fill=c)
+        d.line([cx, 14 * u, cx, 32 * u], fill=c, width=w)
+        d.line([cx, 68 * u, cx, 86 * u], fill=c, width=w)
+        d.line([14 * u, cy, 32 * u, cy], fill=c, width=w)
+        d.line([68 * u, cy, 86 * u, cy], fill=c, width=w)
+        r = 6 * u
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], fill=c)
+
     elif name == "sun":
-        d.ellipse([s // 2 - 5 * K, s // 2 - 5 * K,
-                   s // 2 + 5 * K, s // 2 + 5 * K], outline=c, width=w)
+        r = 17.0 * u
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=c, width=w)
         for i in range(8):
-            a = i * math.pi / 4
-            x1 = s // 2 + int(7 * K * math.cos(a))
-            y1 = s // 2 + int(7 * K * math.sin(a))
-            x2 = s // 2 + int(10 * K * math.cos(a))
-            y2 = s // 2 + int(10 * K * math.sin(a))
-            d.line([x1, y1, x2, y2], fill=c, width=w)
+            a = i * 45
+            d.line([_pol(cx, cy, 26 * u, a), _pol(cx, cy, 36 * u, a)],
+                   fill=c, width=w)
+
     elif name == "power":
-        d.arc([m, m, s - m, s - m], 130, 410, fill=c, width=w)
-        d.line([s // 2, m - 1, s // 2, s // 2], fill=c, width=w)
+        r = 35.0 * u
+        d.arc([cx - r, cy - r, cx + r, cy + r], -60, 240, fill=c, width=w)
+        d.line([cx, cy - r, cx, cy - 4 * u], fill=c, width=w)
+
     elif name == "reset":
         # 逆时针回环箭头：恢复默认
-        d.arc([m, m, s - m, s - m], 40, 320, fill=c, width=w)
-        d.polygon([(m + 1 * K, m + 5 * K), (m + 8 * K, m + 3 * K),
-                   (m + 5 * K, m + 10 * K)], fill=c)
+        r, ang = 34.0 * u, 35.0
+        d.arc([cx - r, cy - r, cx + r, cy + r], ang, 330, fill=c, width=w)
+        px, py = _pol(cx, cy, r, ang)
+        ux, uy = math.cos(math.radians(ang)), math.sin(math.radians(ang))
+        tx, ty = -uy, ux          # 切向：角度增大的方向
+        d.polygon([(px + 7 * u * ux, py + 7 * u * uy),
+                   (px - 6 * u * ux - 7 * u * tx, py - 6 * u * uy - 7 * u * ty),
+                   (px - 6 * u * ux + 7 * u * tx, py - 6 * u * uy + 7 * u * ty)],
+                  fill=c)
+
+    elif name == "clock":
+        r = 35.0 * u
+        d.ellipse([cx - r, cy - r, cx + r, cy + r], outline=c, width=w)
+        d.line([cx, cy, cx, cy - r * 0.52], fill=c, width=w)
+        d.line([cx, cy, cx + r * 0.42, cy], fill=c, width=w)
+
+    elif name == "play":
+        d.polygon([(31 * u, 20 * u), (31 * u, 80 * u), (79 * u, 50 * u)],
+                  fill=c)
+
+    elif name == "pause":
+        d.rounded_rectangle([27 * u, 21 * u, 43 * u, 79 * u], radius=4 * u,
+                            fill=c)
+        d.rounded_rectangle([57 * u, 21 * u, 73 * u, 79 * u], radius=4 * u,
+                            fill=c)
+
+    elif name == "cup":
+        # 咖啡杯：梯形杯身 + 杯口 + 右手柄 + 底碟（「专注」用它最好懂）
+        d.line([19 * u, 24 * u, 26 * u, 68 * u], fill=c, width=w)
+        d.line([26 * u, 68 * u, 60 * u, 68 * u], fill=c, width=w)
+        d.line([60 * u, 68 * u, 67 * u, 24 * u], fill=c, width=w)
+        d.line([19 * u, 24 * u, 67 * u, 24 * u], fill=c, width=w)
+        d.arc([58 * u, 30 * u, 86 * u, 56 * u], 270, 90, fill=c, width=w)
+        d.line([13 * u, 78 * u, 73 * u, 78 * u], fill=c, width=w)
+
+    elif name == "quit":
+        # 退出：门框三边（右侧开着）+ 箭头从门里穿出去
+        d.line([14 * u, 14 * u, 14 * u, 86 * u], fill=c, width=w)
+        d.line([14 * u, 14 * u, 38 * u, 14 * u], fill=c, width=w)
+        d.line([14 * u, 86 * u, 38 * u, 86 * u], fill=c, width=w)
+        d.line([28 * u, 50 * u, 86 * u, 50 * u], fill=c, width=w)
+        d.line([72 * u, 37 * u, 86 * u, 50 * u], fill=c, width=w)
+        d.line([72 * u, 63 * u, 86 * u, 50 * u], fill=c, width=w)
+
+    elif name == "focus":
+        # 月亮：专注 / 免打扰（旧键名，留着兼容）
+        d.pieslice([14 * u, 14 * u, 86 * u, 86 * u], 55, 305, fill=c)
+        d.ellipse([44 * u, 6 * u, 100 * u, 62 * u], fill=(0, 0, 0, 0))
+
     elif name == "folder":
-        d.rounded_rectangle([m, m + 3 * K, s - m, s - m - K], radius=1 * K,
-                            outline=c, width=w)
-        d.line([m, m + 3 * K, m + 4 * K, m + 1 * K, s // 2, m + 1 * K],
-               fill=c, width=w)
+        # 文件夹：左上角要有一段「抬起」的舌片，否则 18px 下只是个方框
+        d.polygon([(14 * u, 82 * u), (14 * u, 18 * u), (42 * u, 18 * u),
+                   (50 * u, 31 * u), (86 * u, 31 * u), (86 * u, 82 * u)],
+                  outline=c, width=w)
+
     elif name == "logout":
-        d.line([m + K, m + 2 * K, m + K, s - m - 2 * K], fill=c, width=w)
-        d.line([m + K, m + 2 * K, m + 5 * K, m + 2 * K], fill=c, width=w)
-        d.line([m + K, s - m - 2 * K, m + 5 * K, s - m - 2 * K], fill=c, width=w)
-        d.line([s - m - 7 * K, s // 2, s - m - 2 * K, s // 2], fill=c, width=w)
-        d.line([s - m - 6 * K, s // 2 - 4 * K, s - m - 2 * K, s // 2],
-               fill=c, width=w)
-        d.line([s - m - 6 * K, s // 2 + 4 * K, s - m - 2 * K, s // 2],
-               fill=c, width=w)
-    out = im.resize((size, size), Image.LANCZOS)
-    _ICON_CACHE[key] = ImageTk.PhotoImage(out)
+        d.line([14 * u, 14 * u, 14 * u, 86 * u], fill=c, width=w)
+        d.line([14 * u, 14 * u, 42 * u, 14 * u], fill=c, width=w)
+        d.line([14 * u, 86 * u, 42 * u, 86 * u], fill=c, width=w)
+        d.line([48 * u, cy, 86 * u, cy], fill=c, width=w)
+        d.line([73 * u, cy - 9 * u, 86 * u, cy], fill=c, width=w)
+        d.line([73 * u, cy + 9 * u, 86 * u, cy], fill=c, width=w)
+
+    else:
+        # 未知名字给个占位圆，至少不会画成空白
+        d.ellipse([22 * u, 22 * u, 78 * u, 78 * u], outline=c, width=w)
+
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def _line_icon(name, size, color):
+    """带缓存的线性图标（ImageTk 版）。"""
+    key = (name, color, size)
+    if key in _ICON_CACHE:
+        return _ICON_CACHE[key]
+    _ICON_CACHE[key] = ImageTk.PhotoImage(_icon_img(name, size, color))
     return _ICON_CACHE[key]
 
 
@@ -729,29 +832,46 @@ class NumStepper(_Field):
 
 
 class TimeField(_Field):
-    """时间框：点一下就能用键盘直接敲时间，滚轮仍可微调。
+    """时间框：时、分是两块独立的小格，点哪块就调哪块。
 
-    为什么要能输入：滚轮一分钟一分钟地滚，想从 08:00 调到 21:30 要滚半天。
-    现在点进去直接打「21:30」或「2130」，回车就好。
+    以前整框就是一个输入框，塞着「13:30」，点哪儿都只有一个光标，用户
+    分不清「我现在调的是小时还是分钟」，滚轮也只好靠坐标去猜。现在画成
+    [13] : [30] 两块：点「13」只选中小时，点「30」只选中分钟，滚轮跟着
+    选中的那块走，一眼就知道在改什么。
 
     输入约定：
-      - 单击进入编辑，原文字自动全选，直接敲数字就替换；
-      - 「930」「0930」「9:30」都能识别，确认时统一补成 09:30；
-      - 回车或点别处确认，Esc 放弃输入恢复原值；
-      - 不进入编辑时，滚轮按光标所在半边（时/分）步进，老习惯不变。
+      - 单击某块：选中该块并就地编辑，直接敲数字就替换；
+      - 块内只收 2 位数字，打完回车 / 点别处确认，Esc 放弃；
+      - 按 Tab 跳到另一块，方便连着改时和分；
+      - 不在编辑时，滚轮调选中的那块；没选就整体 ±5 分钟。
     """
 
-    def __init__(self, parent, variable, width=104, height=FIELD_H):
-        _Field.__init__(self, parent, width, height)
+    SEG_W = 22          # 单块宽度（两位数字 + 左右各 3px）
+    COL_W = 5           # 中间冒号占的宽度
+    PAD = 9             # 左右留白
+
+    def __init__(self, parent, variable, width=None, height=FIELD_H):
+        w = width or (self.SEG_W * 2 + self.COL_W + self.PAD * 2)
+        _Field.__init__(self, parent, w, height)
         self.configure(cursor="xterm")   # 能打字，就用文本光标，别用小手
         self.var = variable
         self.part = None
         self._idle = None
         self._entry = None
+        self._editing = None       # 正在编辑哪一块："h" / "m"
         self._draw()
         self.bind("<Button-1>", self._click)
         self.bind("<MouseWheel>", self._wheel)
         variable.trace("w", lambda *a: self._draw())
+
+    # ---------- 几何 ----------
+    def _seg_x(self):
+        """两块各自的左边界。"""
+        x0 = (self.w - (self.SEG_W * 2 + self.COL_W)) // 2
+        return {"h": x0, "m": x0 + self.SEG_W + self.COL_W}
+
+    def _part_at(self, x):
+        return "h" if x < self._seg_x()["m"] else "m"
 
     # ---------- 值与绘制 ----------
     def _parse(self):
@@ -761,112 +881,96 @@ class TimeField(_Field):
         except Exception:
             return 8, 0
 
-    @staticmethod
-    def _parse_text(s):
-        """把用户敲的字符串变成 (时, 分)；认不出来返回 None（保持原值）。"""
-        s = (s or "").strip()
-        if not s or s == ":":
-            return None
-        try:
-            if ":" in s:
-                a, _sep, b = s.partition(":")
-                hh = int(a) if a.strip() else 0
-                mm = int(b) if b.strip() else 0
-            else:
-                d = "".join(ch for ch in s if ch.isdigit())
-                if not d:
-                    return None
-                if len(d) <= 2:          # 9 -> 09:00
-                    hh, mm = int(d), 0
-                elif len(d) == 3:        # 930 -> 09:30
-                    hh, mm = int(d[0]), int(d[1:])
-                else:                    # 2130 -> 21:30
-                    hh, mm = int(d[:2]), int(d[2:4])
-        except ValueError:
-            return None
-        if not (0 <= hh <= 23 and 0 <= mm <= 59):
-            return None
-        return hh, mm
-
     def _draw(self):
         self.delete("all")
         self._paint_bg()
         hh, mm = self._parse()
-        txt = "%02d:%02d" % (hh, mm)
-        if self._entry is not None:
-            return          # 编辑中由 Entry 自己显示，下面不重复画文字
-        if self.part:
-            # 选中半边：浅蓝底 + 蓝色文字，表示滚轮改的是这一段
-            half = self.w // 2
-            x0 = 3 if self.part == "h" else half + 1
-            x1 = half - 1 if self.part == "h" else self.w - 3
-            self.create_rectangle(x0, 4, x1, self.h - 4,
-                                  fill=ACCENT_L, outline="")
-            self.create_text((x0 + x1) // 2, self.h // 2, text=txt,
-                             fill=ACCENT, font=_font(12))
-        else:
-            self.create_text(self.w // 2, self.h // 2, text=txt,
-                             fill=TEXT, font=_font(12))
+        xs = self._seg_x()
+        live = self._editing if self._entry is not None else None
+        for part, val in (("h", hh), ("m", mm)):
+            x = xs[part]
+            if self._entry is None and part == self.part:
+                # 选中的那块垫一层浅蓝，告诉用户「滚轮现在改这里」
+                key = ("tsel", self.SEG_W, self.h)
+                if key not in _IMG_CACHE:
+                    _IMG_CACHE[key] = ImageTk.PhotoImage(
+                        _rounded(self.SEG_W, max(8, self.h - 12), 6,
+                                 fill=ACCENT_L))
+                self.create_image(x, 6, anchor="nw", image=_IMG_CACHE[key])
+            if part == live:
+                continue          # 正在编辑的那块由 Entry 自己显示
+            self.create_text(x + self.SEG_W // 2, self.h // 2,
+                             text="%02d" % val,
+                             fill=ACCENT if part == self.part else TEXT,
+                             font=_font(12))
+        self.create_text(xs["h"] + self.SEG_W + self.COL_W // 2, self.h // 2,
+                         text=":", fill=MUTED, font=_font(12))
 
-    # ---------- 编辑 ----------
+    # ---------- 点击 / 编辑 ----------
     def _click(self, e):
-        self.part = "h" if e.x < self.w // 2 else "m"
-        self._begin_edit(self.part)
+        if self._click_guard():
+            return "break"
+        self._begin_edit(self._part_at(e.x))
+        return "break"
 
-    def _begin_edit(self, part=None):
+    def _begin_edit(self, part):
         if self._entry is not None:
-            return
+            self._commit()        # 已经在编辑另一块，先把它落到值上
         self.part = part
+        self._editing = part
         self._focus = True
         self._draw()
+        hh, mm = self._parse()
         e = tk.Entry(self, justify="center", relief="flat", bd=0,
-                     bg="#FFFFFF", fg=TEXT, insertbackground=ACCENT,
+                     bg=ACCENT_L, fg=ACCENT, insertbackground=ACCENT,
+                     selectbackground=ACCENT, selectforeground="#FFFFFF",
                      font=_font(12), highlightthickness=0)
-        e.insert(0, "%02d:%02d" % self._parse())
+        e.insert(0, "%02d" % (hh if part == "h" else mm))
         try:
             lh = tkfont.Font(root=self, font=_font(12)).metrics("linespace")
         except Exception:
             lh = 22
         eh = min(self.h - 2, lh + 2)
-        e.place(x=3, y=max(1, (self.h - eh) // 2), width=self.w - 6, height=eh)
+        xs = self._seg_x()
+        e.place(x=xs[part], y=max(1, (self.h - eh) // 2),
+                width=self.SEG_W, height=eh)
         self._entry = e
         _track(self)
         e.focus_set()
-        # 点哪半边就先选中哪半边：点"时"直接敲 21 就覆盖掉
-        if part == "h":
-            e.selection_range(0, 2)
-            e.icursor(2)
-        elif part == "m":
-            e.selection_range(3, 5)
-            e.icursor(5)
-        else:
-            e.selection_range(0, len(e.get()))
-            e.icursor(len(e.get()))
+        e.selection_range(0, 2)
+        e.icursor(2)
         e.bind("<KeyRelease>", self._filter)
         e.bind("<MouseWheel>", self._wheel)
         e.bind("<Return>", lambda ev: self._commit())
         e.bind("<KP_Enter>", lambda ev: self._commit())
         e.bind("<Escape>", lambda ev: self._cancel())
+        e.bind("<Tab>", lambda ev: self._tab())
         e.bind("<FocusOut>", lambda ev: self._commit())
 
+    def _tab(self):
+        """Tab 跳到另一块，连着改时和分不用再点一次。"""
+        part = "m" if self._editing == "h" else "h"
+        self._commit()
+        self.after(10, lambda: self._begin_edit(part))
+        return "break"
+
     def _filter(self, e):
-        """只允许数字和冒号，长度不超过 5（HH:MM）。"""
+        """块内只收数字，最多 2 位。"""
         s = e.get()
-        clean = "".join(c for c in s if c.isdigit() or c == ":")
-        if len(clean) > 5:
-            clean = clean[:5]
+        clean = "".join(c for c in s if c.isdigit())[:2]
         if clean != s:
-            pos = e.index("insert")
             e.delete(0, "end")
             e.insert(0, clean)
-            e.icursor(min(pos, len(clean)))
+            e.icursor("end")
 
     def _commit(self):
         e = self._entry
         if e is None:
             _untrack(self)
             return
+        part = self._editing
         self._entry = None            # 先置空，避免 destroy 触发 FocusOut 再进来
+        self._editing = None
         _untrack(self)
         try:
             text = e.get()
@@ -877,23 +981,30 @@ class TimeField(_Field):
         except tk.TclError:
             pass
         self._focus = False
+        hh, mm = self._parse()
+        digits = "".join(ch for ch in text if ch.isdigit())
+        if digits:
+            v = int(digits)
+            if part == "h":
+                hh = min(23, v)
+            elif part == "m":
+                mm = min(59, v)
+        new = "%02d:%02d" % (hh, mm)
         self.part = None
-        got = self._parse_text(text)
-        if got is not None:
-            new = "%02d:%02d" % got
-            if new != str(self.var.get()):
-                self.var.set(new)
-                cb = getattr(self, "_hr_activity", None)
-                if cb:
-                    try:
-                        cb()
-                    except Exception:
-                        pass
+        if new != str(self.var.get()):
+            self.var.set(new)
+            cb = getattr(self, "_hr_activity", None)
+            if cb:
+                try:
+                    cb()
+                except Exception:
+                    pass
         self._draw()
 
     def _cancel(self):
         e = self._entry
         self._entry = None
+        self._editing = None
         _untrack(self)
         if e is not None:
             try:
@@ -904,7 +1015,7 @@ class TimeField(_Field):
         self.part = None
         self._draw()
 
-    # ---------- 滚轮（不进入编辑时用） ----------
+    # ---------- 滚轮 ----------
     def _touch(self):
         if self._idle:
             try:
@@ -916,17 +1027,20 @@ class TimeField(_Field):
 
     def _deselect(self):
         self._idle = None
+        if self._entry is not None:
+            return                # 正在编辑就别偷偷取消选中
         self.part = None
         self._draw()
 
     def _wheel(self, e):
-        """滚轮微调：编辑态也生效，顺手把输入框里的文字同步成新值。"""
+        """滚轮：调选中的那块；没选就整体 ±5 分钟。编辑态也生效。"""
         hh, mm = self._parse()
         d = 1 if e.delta > 0 else -1
-        if self.part == "h":
+        part = self.part or self._editing
+        if part == "h":
             hh = (hh + d) % 24
-        elif self.part == "m":
-            step = 1 if (e.state & 0x0004) else 5
+        elif part == "m":
+            step = 1 if (getattr(e, "state", 0) & 0x0004) else 5
             mm = (mm + step * d) % 60
         else:
             mins = (hh * 60 + mm + 5 * d) % 1440
@@ -934,10 +1048,11 @@ class TimeField(_Field):
         new = "%02d:%02d" % (hh, mm)
         self.var.set(new)
         ent = self._entry
-        if ent is not None:
+        if ent is not None and self._editing:
+            v = hh if self._editing == "h" else mm
             try:
                 ent.delete(0, "end")
-                ent.insert(0, new)
+                ent.insert(0, "%02d" % v)
                 ent.selection_range(0, "end")
                 ent.icursor("end")
             except tk.TclError:
@@ -1310,14 +1425,15 @@ class WeekPicker(tk.Canvas):
 
     def _day_at(self, x):
         step = self.w / 7.0
-        idx = int(x / step)
+        idx = int((x + 5) / step)
         return idx + 1 if 0 <= idx < 7 else None
 
     def _draw(self):
         self.delete("all")
         step = self.w / 7.0
         for d in range(1, 8):
-            cx = (d - 0.5) * step
+            # 减掉半个圆的溢出量：第一个圆的左边缘才和上面的输入框对齐
+            cx = (d - 0.5) * step - 5
             cy = self.h / 2.0
             r = 16
             on = bool(self.vars[d].get())
@@ -1430,3 +1546,97 @@ def make_card(parent, title, desc=None, icon_color=None, icon_text=None,
     outer.configure(height=inner.winfo_reqheight() + 18)
     outer.after(10, _redraw)
     return outer, body
+
+
+class ScrollHost(tk.Frame):
+    """可滚动的页面容器：内容比窗口高时，右边缘浮出一条很淡的细滚动条。
+
+    滚动条用 place 盖在内容右侧 8px 上，不占内容宽度 —— 否则这一页的
+    卡片会比别的页窄 8px，切页时能看出宽度跳动。
+
+    高度自适应（笔记本 1366×768、高 DPI 缩放）就是靠它：窗口高度压到
+    工作区里，内容超出部分滚动查看，底部按钮栏始终露在外面。
+    """
+
+    BAR_W = 8
+    THUMB = "#C6D0DF"
+    THUMB_HOVER = "#A9B6C9"
+
+    def __init__(self, parent, bg=None):
+        tk.Frame.__init__(self, parent, bg=bg or BG)
+        self._bg = bg or BG
+        self.canvas = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0,
+                                yscrollincrement=24)
+        self.canvas.pack(fill="both", expand=True)
+        self.inner = tk.Frame(self.canvas, bg=self._bg)
+        self._win = self.canvas.create_window((0, 0), window=self.inner,
+                                              anchor="nw")
+        self._bar = tk.Canvas(self, bg=self._bg, highlightthickness=0, bd=0,
+                              width=self.BAR_W)
+        self._bar.place(relx=1.0, rely=0.0, anchor="ne",
+                        width=self.BAR_W, relheight=1.0)
+        self._first, self._last = 0.0, 1.0
+        self._hover = False
+        self.canvas.configure(yscrollcommand=self._on_yview)
+        self.inner.bind("<Configure>", self._on_inner)
+        self.canvas.bind("<Configure>", self._on_canvas)
+        self._bar.bind("<Button-1>", self._drag)
+        self._bar.bind("<B1-Motion>", self._drag)
+        self._bar.bind("<Enter>", lambda e: self._set_hover(True))
+        self._bar.bind("<Leave>", lambda e: self._set_hover(False))
+
+    # ---- 尺寸同步 ----
+    def _on_inner(self, e=None):
+        box = self.canvas.bbox("all")
+        if box:
+            self.canvas.configure(scrollregion=box)
+        self._draw_bar()
+
+    def _on_canvas(self, e):
+        # 内容宽度跟着视口走，卡片 fill="x" 才不会留一条白边
+        self.canvas.itemconfigure(self._win, width=e.width)
+        self._draw_bar()
+
+    # ---- 滚动条 ----
+    def _on_yview(self, first, last):
+        self._first, self._last = float(first), float(last)
+        self._draw_bar()
+
+    def _set_hover(self, on):
+        self._hover = on
+        self._draw_bar()
+
+    def _draw_bar(self):
+        self._bar.delete("t")
+        if self._last - self._first > 0.999:
+            return                       # 一屏放得下，不画条
+        h = self._bar.winfo_height()
+        if h < 40:
+            h = self.canvas.winfo_height()
+        if h < 40:
+            return
+        y1 = 3 + int((h - 6) * self._first)
+        y2 = 3 + int((h - 6) * self._last)
+        if y2 - y1 < 30:
+            y2 = y1 + 30
+        self._bar.create_line(self.BAR_W / 2.0, y1, self.BAR_W / 2.0,
+                              min(y2, h - 3), width=5, capstyle="round",
+                              fill=self.THUMB_HOVER if self._hover
+                              else self.THUMB, tags="t")
+
+    def _drag(self, e):
+        h = max(1, self._bar.winfo_height())
+        span = self._last - self._first
+        frac = max(0.0, min(1.0, (e.y / float(h)) - span / 2.0))
+        self.canvas.yview_moveto(min(frac, max(0.0, 1.0 - span)))
+        return "break"
+
+    # ---- 对外 ----
+    def scroll(self, delta, step=2):
+        """滚轮：delta>0 向上。一屏放得下就什么都不做。"""
+        if self._last - self._first > 0.999:
+            return
+        self.canvas.yview_scroll(-step if delta > 0 else step, "units")
+
+    def to_top(self):
+        self.canvas.yview_moveto(0.0)
