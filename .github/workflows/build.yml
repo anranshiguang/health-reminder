@@ -113,11 +113,13 @@ jobs:
           name: setup-exe
           path: dist/*-Setup.exe
 
-      - name: 打 tag 时自动发 Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            dist/*-Setup.exe
-            dist/*-portable.zip
-          generate_release_notes: true
+      # 这里**故意不自动发 Release**。
+      #
+      # 以前用 softprops/action-gh-release + generate_release_notes 在 tag 上发布，
+      # 后果是：① 它会把 Release 正文换成自动生成的 commit 列表，手写的更新说明
+      # 被冲掉；② 它上传的同名附件会覆盖本地测试过的产物 —— CI 用的 Python
+      # 版本与本机不同，打出来的 zip 大一截，而且没人装过、没卸过。
+      #
+      # Release 改由 tools/make_release.py 在本地发：附件是装机实测过的那一份，
+      # 正文是手写的。CI 只负责「编译得过 + 自检全绿 + 产物能打出来」，
+      # 产物留在 Actions 的 artifact 里备查。
