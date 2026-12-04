@@ -104,7 +104,7 @@ There is **no main window** — everything lives in the tray icon's right-click 
 
 | Menu item | What it does |
 |---|---|
-| Top row (blue) | Status right in the menu, no tooltip needed: "12 min left" while counting, just "tomorrow 08:00" outside active hours |
+| Top row (blue pill) | Status right in the menu, no tooltip needed: "12 min left" while counting, just "tomorrow 08:00" outside active hours, "Paused" / "Focus mode" when idle |
 | Test the reminder | Fires one card now, to check look and volume |
 | Pause / Resume reminders | Temporarily off, e.g. during a meeting |
 | Focus for 1 hour | Completely quiet, one reminder when it ends; click again to stop early |

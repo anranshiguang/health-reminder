@@ -11,7 +11,7 @@
 ![platform](https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?logo=windows&logoColor=white)
 ![python](https://img.shields.io/badge/Python-3.7%2B-3776AB?logo=python&logoColor=white)
 ![license](https://img.shields.io/badge/License-MIT-10B981.svg)
-![size](https://img.shields.io/badge/安装包-约%209%20MB-6B7280)
+![size](https://img.shields.io/badge/安装包-约%208.4%20MB-6B7280)
 [![build](https://github.com/anranshiguang/health-reminder/actions/workflows/build.yml/badge.svg)](https://github.com/anranshiguang/health-reminder/actions/workflows/build.yml)
 
 [下载](#下载) · [功能](#功能) · [配置](#配置说明) · [常见问题](#常见问题) · [从源码运行](#从源码运行)
@@ -104,7 +104,7 @@
 
 | 菜单项 | 作用 |
 |---|---|
-| 第一行（蓝色） | 直接显示状态，不用等 tooltip：计时中「还剩 12 分」，不在生效时段只说时间点「明天 08:00」 |
+| 第一行（蓝色胶囊） | 直接显示状态，不用等 tooltip：计时中「还剩 12 分」，不在生效时段只说时间点「明天 08:00」，暂停 / 专注时「已暂停」「专注中」 |
 | 立即测试提醒 | 立刻弹一次，用来确认效果和音量 |
 | 暂停提醒 / 恢复提醒 | 临时关掉，比如开会或演示 |
 | 专注 1 小时（不打扰） | 期间完全不弹，结束后补一次提醒；再点一次提前结束 |
